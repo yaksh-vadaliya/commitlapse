@@ -1,0 +1,46 @@
+---
+import '@fontsource/departure-mono';
+import '../../styles/page.css';
+import CopyCommand from '../../components/CopyCommand';
+import Player, { type Demo } from '../../components/Player';
+
+const demos: Demo[] = [
+  { name: 'Express', file: 'express.gittime.gz', about: '3,931 commits since 2009, with exact line counts.' },
+  { name: 'React', file: 'react.gittime.gz', about: '15,132 commits since 2013, with exact line counts.' },
+  { name: 'VS Code', file: 'vscode.gittime.gz', about: '89,709 commits since 2015, without line counts.' },
+];
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Player · Git Time Machine</title>
+    <meta name="description" content="Watch the history of a Git project play like a video, in your browser." />
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <main>
+      <Player demos={demos} client:load />
+      <section class="own">
+        <div>
+          <h2>Play your own project</h2>
+          <p>Run this inside the project, then drop the file it writes anywhere on this page.</p>
+          <CopyCommand command="gittime export" client:load />
+        </div>
+        <div>
+          <h2>Private code stays private</h2>
+          <p>
+            Your browser reads the file itself. Nothing is uploaded, so this works for private projects.
+          </p>
+          <p>The file holds file names, author names and commit messages, but no code, and it leaves out author email addresses.</p>
+        </div>
+      </section>
+    </main>
+    <script>
+      import { startSparks } from '../../lib/sparks';
+      startSparks();
+    </script>
+  </body>
+</html>

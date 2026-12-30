@@ -1,5 +1,6 @@
 import { gzipSync } from 'node:zlib';
 import { describe, expect, test } from 'vitest';
+import { Stalled, watch } from './download';
 import { ADDED, DELETED, FormatError, MODIFIED, readHistory, type Frame } from './format';
 import { Cursor, dateText, paceOf, pickUnit, stepsBy } from './timeline';
 
@@ -63,6 +64,29 @@ describe('reading a file', () => {
   test('strips characters that disguise a name', async () => {
     const h = await edit('README.md', 'a\\u202egpj.exe');
     expect(h.paths[0]).toBe('a gpj.exe');
+  });
+});
+
+describe('a download', () => {
+  test('that goes silent fails instead of waiting for ever', async () => {
+    const half = new TextEncoder().encode(DEMO.slice(0, 200));
+    let cancelled = false;
+    const silent = new ReadableStream<Uint8Array>({ start: (c) => c.enqueue(half), cancel: () => { cancelled = true; } });
+    await expect(readHistory(watch(silent, 30))).rejects.toBeInstanceOf(Stalled);
+    expect(cancelled).toBe(true);
+  });
+
+  test('that is slow but alive is left alone', async () => {
+    const bytes = new TextEncoder().encode(DEMO);
+    let at = 0;
+    const slow = new ReadableStream<Uint8Array>({
+      async pull(c) {
+        await new Promise((r) => setTimeout(r, 10));
+        if (at >= bytes.length) return c.close();
+        c.enqueue(bytes.slice(at, (at += 60)));
+      },
+    });
+    expect((await readHistory(watch(slow, 60))).frames).toHaveLength(4);
   });
 });
 

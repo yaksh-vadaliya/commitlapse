@@ -2,7 +2,7 @@
 
 `gittime` plays a Git project's history like a video in your terminal. Files appear, grow, shrink and disappear as commits go by. It is written in [Blood](https://github.com/anomalyco/blood).
 
-![gittime playing the history of Express](docs/gittime.gif)
+![gittime playing the history of Express](web/public/gittime.gif)
 
 **[Try it in your browser](https://git-time-machine-eight.vercel.app)**
 

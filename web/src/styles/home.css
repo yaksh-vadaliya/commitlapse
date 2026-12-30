@@ -1,0 +1,63 @@
+/* The home page: a night city, then the terminal it comes from. */
+.home { padding: 0; }
+.home a { color: var(--ink); }
+.home a:hover { color: var(--mark); }
+
+.hero { position: relative; display: flex; flex-direction: column; height: min(100svh, 960px); min-height: 640px; overflow: hidden; background: #0a1512; }
+.city { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; opacity: 0; }
+.city.up { opacity: 1; animation: dawn 700ms steps(6); }
+@keyframes dawn { from { opacity: 0; } }
+
+nav { position: relative; display: flex; align-items: center; gap: 30px; padding: 18px max(20px, 5vw); }
+nav a { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; }
+nav .brand { gap: 12px; margin-right: auto; }
+nav .hourglass { width: 26px; height: 34px; }
+
+.pitch { position: relative; max-width: 760px; padding: clamp(18px, 5vh, 60px) max(20px, 5vw) 0; pointer-events: none; }
+.pitch a { pointer-events: auto; }
+.pitch h1 { font-size: clamp(33px, 6vw, 66px); line-height: 1.05; text-wrap: balance; }
+.pitch p { max-width: 46ch; margin-top: 18px; color: var(--ink); }
+.actions { display: flex; flex-wrap: wrap; gap: 21px 24px; margin: 30px 3px 0; }
+.button {
+  display: inline-flex; align-items: center; min-height: 48px; padding: 0 18px;
+  background-color: var(--raised); box-shadow: var(--edge), 0 9px var(--deep); text-decoration: none;
+}
+.home .button:hover { --rim: var(--mark); color: var(--ink); transform: translateY(-3px); box-shadow: var(--edge), 0 12px var(--deep); }
+.home .button:active { transform: translateY(6px); box-shadow: var(--edge); }
+.home .button.main { --rim: var(--mark); background-color: var(--mark); color: var(--deep); }
+.home .button.main:hover { --rim: var(--ink); }
+
+.flag { position: absolute; z-index: 2; translate: -50% -100%; max-width: calc(100vw - 24px); padding: 3px 12px; background: var(--ink); color: var(--deep); pointer-events: none; overflow-wrap: anywhere; }
+.flag b { display: block; font-weight: 400; color: #45635a; }
+.flag::after { content: ''; position: absolute; left: calc(50% - 3px); top: 100%; width: 6px; height: 9px; background: var(--ink); }
+
+.plaque { position: absolute; inset: auto 0 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 24px; padding: 9px max(20px, 5vw) 15px; background: var(--deep); }
+.plaque b { font-weight: 400; color: var(--mark); }
+.plaque p { white-space: pre-wrap; }
+
+.home main { max-width: none; }
+.band { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: center; gap: 36px 60px; padding: clamp(45px, 7vw, 90px) max(20px, 5vw); }
+.band h2 { font-size: clamp(27px, 3vw, 38px); line-height: 1.15; margin-bottom: 24px; }
+.band img { display: block; width: calc(100% - 6px); height: auto; margin: 3px; box-shadow: var(--edge); }
+.band dl { margin: 0; }
+.band dt { color: var(--ink); }
+.band dt:not(:first-child) { margin-top: 18px; }
+.band dd { margin: 3px 0 0; color: var(--muted); }
+.install { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); background: var(--raised); }
+.install > div:last-child { display: grid; gap: 15px; }
+.install .command { margin: 0 3px; }
+.command button { flex: none; }
+.install .command code { overflow-x: auto; white-space: nowrap; }
+.install p { max-width: 52ch; }
+
+footer { display: flex; flex-wrap: wrap; gap: 9px 30px; padding: 30px max(20px, 5vw); background: var(--deep); }
+footer p { margin-right: auto; }
+footer a { display: inline-flex; align-items: center; min-height: 44px; }
+
+@media (max-width: 800px) {
+  .band, .install { grid-template-columns: minmax(0, 1fr); }
+  nav { gap: 18px; padding-block: 9px; }
+  .pitch { padding-top: 12px; }
+  nav, .plaque { font-size: 14px; }
+  nav .brand { gap: 9px; white-space: nowrap; }
+}

@@ -3,7 +3,9 @@ import Activity from './Activity';
 import Hourglass from './Hourglass';
 import LinkForm from './LinkForm';
 import Meter from './Meter';
+import Pick from './Pick';
 import Typed from './Typed';
+import { Stalled, download } from '../lib/download';
 import { DELETED, FormatError, readHistory, type History } from '../lib/format';
 import { canRecord, record, type Recording } from '../lib/record';
 import { Stage } from '../lib/stage';
@@ -81,9 +83,15 @@ export default function Player({ demos }: { demos: Demo[] }) {
     setPlaying(false);
     setStatus({ kind: 'loading', name, part: 0 });
     try {
-      const next = await readHistory(await open(), (part) => {
+      const attempt = async () => readHistory(await open(), (part) => {
         if (mine === ticket.current) setStatus({ kind: 'loading', name, part });
       });
+      // A connection can die without a word, so a silent one gets a second and a third chance.
+      const again = (error: unknown) => {
+        if (!(error instanceof Stalled) || mine !== ticket.current) throw error;
+        return attempt();
+      };
+      const next = await attempt().catch(again).catch(again);
       if (mine !== ticket.current) return;
       stage.current?.clear();
       setHistory(next);
@@ -96,35 +104,22 @@ export default function Player({ demos }: { demos: Demo[] }) {
       setPlaying(autoplay && !matchMedia('(prefers-reduced-motion: reduce)').matches);
     } catch (error) {
       if (mine !== ticket.current) return;
-      setStatus({ kind: 'failed', message: error instanceof FormatError ? `${name}: ${error.message}` : `${name} could not be loaded.` });
+      setStatus({ kind: 'failed', message: error instanceof FormatError ? `${name}: ${error.message}` : `${name} could not be loaded. Check your connection and try again.` });
     }
   }, [stopRecording]);
 
   const openFile = useCallback((file: File) => load(file.name, true, async () => file.stream(), true), [load]);
   const openDemo = useCallback(
     (demo: Demo, autoplay: boolean) =>
-      load(demo.name, false, async () => {
-        const answer = await fetch(`${import.meta.env.BASE_URL.replace(/\/$/, '')}/demos/${demo.file}`);
-        if (!answer.ok || !answer.body) throw new Error(answer.statusText);
-        return answer.body;
-      }, autoplay),
+      load(demo.name, false, () => download(`${import.meta.env.BASE_URL.replace(/\/$/, '')}/demos/${demo.file}`), autoplay),
     [load],
   );
 
   const openReplay = useCallback(
     (name: string, address: string) =>
-      load(name, false, async () => {
-        const answer = await fetch(address);
-        if (!answer.ok || !answer.body) throw new Error(answer.statusText);
-        return answer.body;
-      }, true),
+      load(name, false, () => download(address), true),
     [load],
   );
-
-  useEffect(() => {
-    // A link to one replay opens that, and the form takes care of it.
-    if (demos[0] && !new URLSearchParams(location.search).has('replay')) void openDemo(demos[0], true);
-  }, [demos, openDemo]);
 
   // The stage, its size, and its drawing loop, which rests when nothing moves.
   const live = useRef({ playing });
@@ -288,7 +283,7 @@ export default function Player({ demos }: { demos: Demo[] }) {
     const names: Record<string, string> = { '=': '+', _: '-', H: 'h', F: 'f' };
     const press = (e: KeyboardEvent) => {
       const on = e.target as HTMLElement;
-      if (e.ctrlKey || e.metaKey || e.altKey || on.closest('select, a, input:not([type=range])')) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || on.closest('.pick, a, input:not([type=range])')) return;
       const key = names[e.key] ?? e.key;
       if (!(key in KEY_NAMES)) return;
       if (on.closest('button') && key === ' ') return;
@@ -326,12 +321,12 @@ export default function Player({ demos }: { demos: Demo[] }) {
     };
   }, [openFile]);
 
-  const views: View[] = history?.counted ? ['largest', 'hotspots', 'folders'] : ['hotspots', 'folders'];
+  const views: View[] = !history || history.counted ? ['largest', 'hotspots', 'folders'] : ['hotspots', 'folders'];
   const s = summary?.scene;
 
   const message = status.kind === 'failed' ? status.message
     : local ? `${source} was opened on this computer. Nothing was uploaded.`
-    : (demos.find((d) => d.name === source)?.about ?? source ?? '');
+    : (demos.find((d) => d.name === source)?.about ?? source ?? 'Ready.');
   const point = (y: number) => {
     stage.current?.point(y);
     wake.current();
@@ -342,7 +337,7 @@ export default function Player({ demos }: { demos: Demo[] }) {
       <header>
         <Hourglass part={last > 0 ? Math.min(step, last) / last : 0} running={playing} turns={turns} />
         <div>
-          <h1>Git Time Machine</h1>
+          <h1><a href={import.meta.env.BASE_URL}>Git Time Machine</a></h1>
           <p>Watch a Git project's files appear, grow, shrink and disappear.</p>
         </div>
       </header>
@@ -379,35 +374,30 @@ export default function Player({ demos }: { demos: Demo[] }) {
           {status.kind === 'loading' && !dragging && (
             <div className="cover"><Meter label={`Reading ${status.name}`} part={status.part} /></div>
           )}
+          {!history && status.kind !== 'loading' && !dragging && (
+            <div className="cover start">
+              <Hourglass part={0} running={false} turns={0} />
+              <p>Pick a project to play</p>
+              <div>
+                {demos.map((demo) => <button key={demo.file} type="button" onClick={() => void openDemo(demo, true)}>{demo.name}</button>)}
+                <button type="button" className="main" onClick={() => chooser.current!.click()}>Open your file</button>
+              </div>
+            </div>
+          )}
           {dragging && <div className="cover">Drop the file to play it</div>}
         </div>
 
         <div className="transport">
           <button type="button" className="play" onClick={toggle} disabled={!history}>
-            <i className={playing ? 'icon pause' : 'icon'} aria-hidden="true" />{playing ? 'Pause' : 'Play'}
+            <i key={String(playing)} className={playing ? 'icon pause' : 'icon'} aria-hidden="true" />{playing ? 'Pause' : 'Play'}
           </button>
           <Activity history={history} steps={steps} step={Math.min(step, last)} text={s ? `${s.date}, ${s.position}` : ''} onGo={go} />
         </div>
 
         <div className="controls">
-          <label>
-            Show
-            <select id="view" value={view} onChange={(e) => changeView(e.target.value as View)} disabled={!history}>
-              {views.map((v) => <option key={v} value={v}>{{ largest: 'Largest files', hotspots: 'Hotspots', folders: 'Folders' }[v]}</option>)}
-            </select>
-          </label>
-          <label>
-            Step by
-            <select id="unit" value={unit} onChange={(e) => changeUnit(e.target.value as Unit)} disabled={!history}>
-              {UNITS.map((u) => <option key={u} value={u}>{u}</option>)}
-            </select>
-          </label>
-          <label>
-            Speed
-            <select id="speed" value={gear} onChange={(e) => setGear(Number(e.target.value))} disabled={!history}>
-              {SPEEDS.map((x, i) => <option key={x} value={i}>{x}×</option>)}
-            </select>
-          </label>
+          <Pick id="view" label="Show" value={view} options={views.map((v) => ({ value: v, text: { largest: 'Largest files', hotspots: 'Hotspots', folders: 'Folders' }[v] }))} onChange={changeView} disabled={!history} />
+          <Pick id="unit" label="Step by" value={unit} options={UNITS.map((u) => ({ value: u, text: u }))} onChange={changeUnit} disabled={!history} />
+          <Pick id="speed" label="Speed" value={gear} options={SPEEDS.map((x, i) => ({ value: i, text: `${x}×` }))} onChange={setGear} disabled={!history} />
           {recordable && (
             <button type="button" className={recordingNow ? 'video recording' : 'video'} onClick={saveVideo} disabled={!history || last === 0}>
               {recordingNow ? 'Stop and save video' : 'Save as video'}

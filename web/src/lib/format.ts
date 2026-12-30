@@ -5,6 +5,8 @@
  * project has half a million of them.
  */
 
+import { Stalled } from './download';
+
 export const ADDED = 0;
 export const MODIFIED = 1;
 export const DELETED = 2;
@@ -220,7 +222,7 @@ export async function readHistory(source: ReadableStream<Uint8Array>, onProgress
       }
     }
   } catch (error) {
-    if (error instanceof FormatError) throw error;
+    if (error instanceof FormatError || error instanceof Stalled) throw error;
     throw new FormatError('This file could not be read. It may be damaged.');
   }
   return builder.finish();

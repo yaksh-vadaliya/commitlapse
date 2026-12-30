@@ -27,6 +27,8 @@ body {
 }
 main { max-width: 1500px; margin: auto; }
 h1 { margin: 0; font-size: clamp(27px, 4vw, 44px); font-weight: 400; line-height: 1.1; }
+h1 a { color: inherit; text-decoration: none; }
+h1 a:hover { color: var(--mark); }
 h2 { margin: 0 0 12px; font-size: 22px; font-weight: 400; color: var(--mark); }
 p { margin: 0; color: var(--muted); text-wrap: pretty; }
 p + p { margin-top: 12px; }
@@ -40,7 +42,7 @@ button {
   min-height: 42px;
   padding: 0 15px;
   border: 0;
-  background: var(--raised);
+  background-color: var(--raised);
   box-shadow: var(--edge), 0 calc(3 * var(--p)) var(--deep);
   color: var(--ink);
   font: inherit;
@@ -49,7 +51,17 @@ button {
 }
 button:hover:not(:disabled) { --rim: var(--mark); transform: translateY(calc(-1 * var(--p))); box-shadow: var(--edge), 0 calc(4 * var(--p)) var(--deep); }
 button:active:not(:disabled), button.down { transform: translateY(calc(2 * var(--p))) !important; box-shadow: var(--edge) !important; }
-button:disabled, select:disabled { color: var(--line); cursor: default; }
+button:disabled { color: #6f9487; cursor: default; }
+
+/* A glint crosses a button when it is pointed at. */
+button:not(:disabled), .button {
+  background-image: linear-gradient(100deg, transparent 0 42%, rgb(255 255 255 / 0.22) 42% 50%, transparent 50% 54%, rgb(255 255 255 / 0.22) 54% 57%, transparent 57%);
+  background-size: 300% 100%;
+  background-position: 100% 0;
+  background-repeat: no-repeat;
+}
+button:hover:not(:disabled), .button:hover { background-position: 0 0; transition: transform 60ms steps(2), background-position 420ms steps(14); }
+.spark { position: fixed; z-index: 9; width: 6px; height: 6px; margin: -3px; pointer-events: none; }
 
 /* Header */
 header { display: flex; align-items: center; gap: 18px; margin-bottom: 24px; }
@@ -69,7 +81,7 @@ form { display: grid; grid-template-columns: 1fr auto; align-items: center; gap:
 .prompt > span { flex: none; color: var(--good); }
 .prompt input { flex: 1; min-height: 42px; padding: 0; border: 0; outline: 0; background: none; color: var(--ink); font: inherit; caret-color: var(--mark); caret-shape: block; }
 .prompt input::placeholder { color: #6f9487; opacity: 1; }
-.prompt button { --rim: var(--mark); background: var(--mark); color: var(--deep); }
+.prompt button { --rim: var(--mark); background-color: var(--mark); color: var(--deep); }
 .prompt button:disabled { --rim: var(--line); background: var(--raised); color: var(--muted); }
 .prompt.wrong { --rim: var(--bad); animation: refuse 240ms steps(6); }
 @keyframes refuse { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
@@ -98,7 +110,7 @@ form [role='status']:empty { display: none; }
 .tabs button { box-shadow: 0 calc(-1 * var(--p)) var(--rim), calc(-1 * var(--p)) 0 var(--rim), var(--p) 0 var(--rim); color: var(--muted); }
 .tabs button:hover:not(:disabled) { transform: none; box-shadow: 0 calc(-1 * var(--p)) var(--rim), calc(-1 * var(--p)) 0 var(--rim), var(--p) 0 var(--rim); color: var(--ink); }
 .tabs button:active:not(:disabled) { transform: none !important; box-shadow: 0 calc(-1 * var(--p)) var(--mark) !important; }
-.tabs button[aria-pressed='true'] { position: relative; z-index: 1; margin-bottom: calc(-1 * var(--p)); padding-bottom: var(--p); background: var(--screen); color: var(--mark); }
+.tabs button[aria-pressed='true'] { position: relative; z-index: 1; margin-bottom: calc(-1 * var(--p)); padding-bottom: var(--p); background-color: var(--screen); color: var(--mark); }
 
 .screen { position: relative; height: clamp(405px, 58vh, 900px); margin: 0 var(--p); background: var(--screen); box-shadow: var(--edge); }
 .screen canvas { display: block; width: 100%; height: 100%; }
@@ -106,6 +118,12 @@ form [role='status']:empty { display: none; }
 .screen::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: repeating-linear-gradient(rgb(0 0 0 / 0.16) 0 1px, transparent 1px 3px); }
 .cover { position: absolute; inset: 0; z-index: 2; display: grid; place-content: center; padding: 24px; background: rgb(10 21 18 / 0.88); font-size: 22px; text-align: center; }
 .cover .meter { width: min(480px, 70vw); font-size: 16.5px; }
+.start { background: rgb(10 21 18 / 0.6); justify-items: center; gap: 24px; }
+.start .hourglass { width: 78px; height: 102px; animation: sway 2.4s steps(6) infinite; }
+.start p { color: var(--ink); }
+.start div { display: flex; flex-wrap: wrap; justify-content: center; gap: 21px 18px; font-size: 16.5px; }
+.start .main { --rim: var(--mark); background-color: var(--mark); color: var(--deep); }
+@keyframes sway { 0%, 60%, 100% { transform: none; } 70% { transform: rotate(-12deg); } 85% { transform: rotate(12deg); } }
 .dragging .cover {
   background-image: repeating-linear-gradient(90deg, var(--mark) 0 12px, transparent 12px 24px), repeating-linear-gradient(90deg, var(--mark) 0 12px, transparent 12px 24px),
     repeating-linear-gradient(var(--mark) 0 12px, transparent 12px 24px), repeating-linear-gradient(var(--mark) 0 12px, transparent 12px 24px);
@@ -118,10 +136,11 @@ form [role='status']:empty { display: none; }
 
 /* Play and position */
 .transport { display: flex; align-items: center; gap: 24px; margin: 24px 3px 0; }
-.play { --rim: var(--mark); flex: none; display: flex; align-items: center; gap: 12px; min-width: 126px; min-height: 48px; background: var(--mark); color: var(--deep); }
+.play { --rim: var(--mark); flex: none; display: flex; align-items: center; gap: 12px; min-width: 126px; min-height: 48px; background-color: var(--mark); color: var(--deep); }
 .play:hover:not(:disabled) { --rim: var(--ink); }
 .play:disabled { --rim: var(--line); background: var(--raised); }
 .icon { width: 15px; height: 18px; background: currentColor; clip-path: polygon(0 0, 33.3% 0, 33.3% 16.6%, 66.6% 16.6%, 66.6% 33.3%, 100% 33.3%, 100% 66.6%, 66.6% 66.6%, 66.6% 83.3%, 33.3% 83.3%, 33.3% 100%, 0 100%); }
+.icon { animation: pop 160ms steps(3); }
 .icon.pause { clip-path: polygon(0 0, 40% 0, 40% 100%, 60% 100%, 60% 0, 100% 0, 100% 100%, 0 100%); }
 .activity { position: relative; flex: 1; height: 48px; }
 .activity canvas { display: block; width: 100%; height: 48px; }
@@ -133,24 +152,29 @@ form [role='status']:empty { display: none; }
 .activity output { position: absolute; bottom: calc(100% + 9px); z-index: 3; translate: -50% 0; padding: 3px 9px; background: var(--ink); color: var(--deep); white-space: nowrap; pointer-events: none; }
 
 .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 18px 24px; margin: 27px 3px 0; }
-.controls label { display: flex; align-items: center; gap: 12px; color: var(--muted); }
-select {
-  appearance: none;
-  min-height: 42px;
-  padding: 0 39px 0 12px;
-  border: 0;
-  border-radius: 0;
-  background: var(--screen) linear-gradient(var(--mark) 0 0) no-repeat right 15px top 18px / 15px 3px;
-  background-image: linear-gradient(var(--mark) 0 0), linear-gradient(var(--mark) 0 0), linear-gradient(var(--mark) 0 0);
-  background-repeat: no-repeat;
-  background-position: right 12px top 17px, right 15px top 20px, right 18px top 23px;
-  background-size: 15px 3px, 9px 3px, 3px 3px;
-  box-shadow: var(--edge);
-  color: var(--ink);
-  font: inherit;
-  cursor: pointer;
-}
-select:hover:not(:disabled) { --rim: var(--mark); }
+/* Dropdowns unroll a line at a time */
+.pick { display: flex; align-items: center; gap: 15px; color: var(--muted); }
+.box { position: relative; }
+.box > button { display: flex; align-items: center; justify-content: space-between; gap: 18px; width: 100%; min-width: 105px; padding: 0 12px; background-color: var(--screen); overflow: hidden; }
+.box > button > span { animation: roll 160ms steps(4); }
+.box > button::after { content: ''; flex: none; width: 15px; height: 9px; background: var(--mark); clip-path: polygon(0 0, 100% 0, 100% 33.3%, 80% 33.3%, 80% 66.6%, 60% 66.6%, 60% 100%, 40% 100%, 40% 66.6%, 20% 66.6%, 20% 33.3%, 0 33.3%); transition: transform 150ms steps(3); }
+.box > button:disabled::after { background: var(--line); }
+.box.open > button { --rim: var(--mark); }
+.box.open > button::after { transform: rotate(-180deg); }
+.box ul { position: absolute; z-index: 5; top: calc(100% + 9px); left: 0; min-width: 100%; margin: 0; padding: 6px; list-style: none; background: var(--screen); box-shadow: var(--edge), 0 9px var(--deep); --rim: var(--mark); animation: unroll 180ms steps(6); }
+.box.up ul { top: auto; bottom: calc(100% + 9px); animation-name: unroll-up; }
+.box li { position: relative; display: flex; align-items: center; min-height: 39px; padding: 0 30px 0 12px; color: var(--ink); white-space: nowrap; cursor: pointer; transition: padding 90ms steps(3); animation: arrive 140ms steps(3) backwards; }
+.box li:nth-child(2) { animation-delay: 30ms; }
+.box li:nth-child(3) { animation-delay: 60ms; }
+.box li:nth-child(4) { animation-delay: 90ms; }
+.box li:nth-child(n + 5) { animation-delay: 120ms; }
+.box li.active { padding: 0 12px 0 30px; background: var(--raised); color: var(--mark); }
+.box li.active::before { content: ''; position: absolute; left: 12px; width: 9px; height: 15px; background: currentColor; clip-path: polygon(0 0, 33.3% 0, 33.3% 20%, 66.6% 20%, 66.6% 40%, 100% 40%, 100% 60%, 66.6% 60%, 66.6% 80%, 33.3% 80%, 33.3% 100%, 0 100%); }
+.box li[aria-selected='true']:not(.active) { color: var(--good); }
+@keyframes unroll { from { clip-path: inset(-3px -3px 100%); } to { clip-path: inset(-3px -3px -12px); } }
+@keyframes unroll-up { from { clip-path: inset(100% -3px -12px); } to { clip-path: inset(-3px -3px -12px); } }
+@keyframes arrive { from { opacity: 0; transform: translateX(-12px); } }
+@keyframes roll { from { transform: translateY(100%); } }
 .video { margin-left: auto; }
 .recording { --rim: var(--bad); }
 .recording::before { content: ''; display: inline-block; width: 12px; height: 12px; margin-right: 12px; background: var(--bad); animation: blink 1s steps(1) infinite; }
@@ -158,7 +182,7 @@ select:hover:not(:disabled) { --rim: var(--mark); }
 .keys { display: flex; flex-wrap: wrap; gap: 18px 24px; margin: 30px 3px 0; color: var(--muted); }
 .keys > span { display: flex; align-items: center; gap: 12px; }
 .key { min-width: 36px; min-height: 36px; padding: 0 9px; }
-.key.down { --rim: var(--mark); background: var(--mark); color: var(--deep); }
+.key.down { --rim: var(--mark); background-color: var(--mark); color: var(--deep); }
 .state { min-height: 1.5em; margin-top: 24px; overflow-wrap: anywhere; }
 .state.bad { color: var(--bad); }
 .caret { display: inline-block; width: 9px; height: 18px; margin-left: 3px; vertical-align: -3px; background: var(--mark); animation: blink 1s steps(1) infinite; }
@@ -168,7 +192,7 @@ select:hover:not(:disabled) { --rim: var(--mark); }
 .command { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 21px 3px 0; padding: 6px 9px 6px 15px; background: var(--screen); box-shadow: var(--edge); }
 .command code { font: inherit; }
 .command code span { color: var(--good); }
-.command .done { --rim: var(--good); background: var(--good); color: var(--deep); }
+.command .done { --rim: var(--good); background-color: var(--good); color: var(--deep); }
 
 @media (max-width: 700px) {
   body { padding: 18px 15px 40px; }
@@ -181,8 +205,8 @@ select:hover:not(:disabled) { --rim: var(--mark); }
   .tabs { gap: 9px 6px; padding: 0 6px; }
   .tabs button { padding: 0 9px; }
   .transport { gap: 18px; }
-  .controls label { flex: 1 1 100%; justify-content: space-between; }
-  .controls select, .video { flex: 0 1 210px; }
+  .pick { flex: 1 1 100%; justify-content: space-between; }
+  .box { flex: 0 1 210px; }
   .video { flex: 1; margin: 0; }
   .key { min-width: 44px; min-height: 44px; }
 }
