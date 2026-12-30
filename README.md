@@ -4,7 +4,9 @@
 
 ![gittime playing the history of Express](docs/gittime.gif)
 
-There is also a browser player that opens an exported history without uploading it.
+**[Try it in your browser](https://git-time-machine-eight.vercel.app)**
+
+The browser player opens an exported history without uploading it.
 
 This repository has three parts: `gittime/` is the terminal program, `web/` is the browser player, and `server/` is an optional service that plays public GitHub links.
 
