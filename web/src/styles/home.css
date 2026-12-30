@@ -61,3 +61,11 @@ footer a { display: inline-flex; align-items: center; min-height: 44px; }
   nav, .plaque { font-size: 14px; }
   nav .brand { gap: 9px; white-space: nowrap; }
 }
+@media (max-width: 370px) {
+  /* The hourglass stands for the name, which the browser tab and the footer still show. */
+  nav .brand { font-size: 0; }
+  .pitch h1 { font-size: 27px; }
+  .pitch p { margin-top: 12px; font-size: 14px; }
+  .actions { margin-top: 21px; }
+  .hero { min-height: 720px; }
+}
