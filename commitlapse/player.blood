@@ -1,5 +1,5 @@
 /// Position, play and pause, and speed. Pure: time arrives as a number.
-namespace gittime
+namespace commitlapse
 
 /// Commits a second.
 pub const SPEEDS: [u64; 12] = [1, 2, 5, 10, 20, 50, 100, 250, 500, 1000, 2500, 5000]

@@ -1,8 +1,8 @@
 /// Starts the app and reports errors.
-namespace gittime
+namespace commitlapse
 
 priv fn say(message: str) needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("gittime: ${terminal.sanitize(message)}")
+    std.sys.Stdio.eprintln("commitlapse: ${terminal.sanitize(message)}")
 }
 
 priv fn print_log(t: Timeline, stat: bool) needs { std.sys.Stdio } fails { std.sys.IoError } {
@@ -30,7 +30,7 @@ priv fn write_export(t: Timeline, to: str) needs { std.sys.Fs, std.sys.Stdio } f
         std.sys.Stdio.write_out(body)?
         return
     }
-    let path = if to.len() > 0 { to.clone() } else { "${t.project}.gittime" }
+    let path = if to.len() > 0 { to.clone() } else { "${t.project}.commitlapse" }
     let bytes: Vec<u8> = if path.ends_with(".gz") { std.compress.gzip.compress(body) } else { std.bytes.Bytes.into_vec(move body) }
     let size = bytes.len()
     std.sys.Fs.write(path, bytes)?
@@ -48,11 +48,11 @@ pub fn main() -> u8 {
             let a = parse_args(std.os.args())?
             match a.verb {
                 .Help => { std.sys.Stdio.write_out(HELP)?; return 0 },
-                .Version => { std.sys.Stdio.write_out("gittime $VERSION\n")?; return 0 },
+                .Version => { std.sys.Stdio.write_out("commitlapse $VERSION\n")?; return 0 },
                 _ => (),
             }
             if a.verb is .Play && !(std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1)) {
-                say("playing needs a terminal. Try 'gittime log' or 'gittime export'.")
+                say("playing needs a terminal. Try 'commitlapse log' or 'commitlapse export'.")
                 return 2
             }
             a.load.progress = std.sys.Stdio.is_tty(2)
@@ -69,14 +69,14 @@ pub fn main() -> u8 {
             0
         } catch {
             UsageError { message } => {
-                say("$message\nTry 'gittime --help'.")
+                say("$message\nTry 'commitlapse --help'.")
                 2
             },
             LoadError { message } => {
                 say(message)
                 1
             },
-            // `gittime log | head` closes the pipe early, which is fine.
+            // `commitlapse log | head` closes the pipe early, which is fine.
             std.sys.IoError { kind: .BrokenPipe, .. } => 0,
             std.sys.IoError { kind, path } => {
                 say("$path: ${kind.message()}")

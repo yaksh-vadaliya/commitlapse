@@ -3,7 +3,7 @@
 /// Paths are interned: a `Change` names its file by index into `Timeline.paths`, so a path that
 /// changes 5,000 times is stored once. Every change can be undone exactly, so stepping back costs
 /// no more than stepping forward, and saved copies keep long jumps short.
-namespace gittime
+namespace commitlapse
 
 /// What happened to a file in one commit. A rename is a delete and an add.
 @derive(Copy, Eq, Show)

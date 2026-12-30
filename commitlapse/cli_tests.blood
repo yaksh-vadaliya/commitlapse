@@ -1,4 +1,4 @@
-namespace gittime
+namespace commitlapse
 
 priv fn refuses(argv: [str]) -> bool { try { let _ = parse_args(argv)?; false } catch { UsageError { .. } => true } }
 

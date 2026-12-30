@@ -6,7 +6,7 @@ import City from '../components/City';
 import CopyCommand from '../components/CopyCommand';
 import Hourglass from '../components/Hourglass';
 
-const github = 'https://github.com/yaksh-vadaliya/git-time-machine';
+const github = 'https://github.com/yaksh-vadaliya/commitlapse';
 ---
 
 <!doctype html>
@@ -14,9 +14,9 @@ const github = 'https://github.com/yaksh-vadaliya/git-time-machine';
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width" />
-    <title>Git Time Machine</title>
+    <title>Commitlapse</title>
     <meta name="description" content="Play a Git project's history like a video, in your terminal or your browser." />
-    <meta property="og:title" content="Git Time Machine" />
+    <meta property="og:title" content="Commitlapse" />
     <meta property="og:description" content="Play a Git project's history like a video, in your terminal or your browser." />
     <link rel="icon" href="data:," />
   </head>
@@ -24,13 +24,13 @@ const github = 'https://github.com/yaksh-vadaliya/git-time-machine';
     <section class="hero">
       <City file="/demos/express.gittime.gz" name="Express" client:load />
       <nav>
-        <a class="brand" href="/" aria-label="Git Time Machine"><Hourglass part={0.4} running={true} turns={0} />Git Time Machine</a>
+        <a class="brand" href="/" aria-label="Commitlapse"><Hourglass part={0.4} running={true} turns={0} />Commitlapse</a>
         <a href="/play/">Player</a>
         <a href={github}>GitHub</a>
       </nav>
       <div class="pitch">
         <h1>Watch a project get built</h1>
-        <p>Git Time Machine plays a repository's history like a video. Here, every tower is a file in Express, growing commit by commit.</p>
+        <p>Commitlapse plays a repository's history like a video. Here, every tower is a file in Express, growing commit by commit.</p>
         <div class="actions">
           <a class="button main" href="/play/">Open the player</a>
           <a class="button" href="#install">Get it for your terminal</a>
@@ -69,13 +69,13 @@ const github = 'https://github.com/yaksh-vadaliya/git-time-machine';
         </div>
         <div>
           <CopyCommand command={`git clone ${github}`} client:visible />
-          <CopyCommand command="cd git-time-machine/gittime" client:visible />
-          <CopyCommand command="blood build gittime.main -o gittime" client:visible />
-          <CopyCommand command="./gittime ~/path/to/project" client:visible />
+          <CopyCommand command="cd commitlapse/commitlapse" client:visible />
+          <CopyCommand command="blood build commitlapse.main -o commitlapse" client:visible />
+          <CopyCommand command="./commitlapse ~/path/to/project" client:visible />
         </div>
       </section>
     </main>
-    <footer><p>Git Time Machine</p><a href="/play/">Player</a><a href={github}>Source on GitHub</a></footer>
+    <footer><p>Commitlapse</p><a href="/play/">Player</a><a href={github}>Source on GitHub</a></footer>
     <script>
       import { startSparks } from '../lib/sparks';
       startSparks();

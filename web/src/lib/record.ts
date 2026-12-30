@@ -28,7 +28,7 @@ export function record(canvas: HTMLCanvasElement, project: string, onError: () =
     const type = recorder.mimeType || 'video/webm';
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob(parts, { type }));
-    link.download = `${project.replace(/[^\w.-]+/g, '-') || 'gittime'}.${type.includes('mp4') ? 'mp4' : 'webm'}`;
+    link.download = `${project.replace(/[^\w.-]+/g, '-') || 'commitlapse'}.${type.includes('mp4') ? 'mp4' : 'webm'}`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
   };

@@ -2,7 +2,7 @@
 ///
 /// Paths, names and messages come from other people and can hold terminal codes, so they are only
 /// ever drawn with `text_untrusted`.
-namespace gittime
+namespace commitlapse
 
 priv const GREEN: u8 = 2
 priv const YELLOW: u8 = 3
@@ -193,7 +193,7 @@ pub fn play(move t: Timeline) -> bool needs {
     std.sys.Env, std.sys.Clock, std.os.Libc, std.os.ExitCleanup, std.tasks.Tasks,
     terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys,
 } {
-    let config = tui.RunConfig { title: "gittime", mouse: false }
+    let config = tui.RunConfig { title: "commitlapse", mouse: false }
     let rt = tui.Runtime.new<Msg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
     let wake = terminal.WakeChannel.open()
     defer terminal.WakeChannel.close(move wake)

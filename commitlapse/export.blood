@@ -1,4 +1,4 @@
-/// The `.gittime` file: one JSON value a line, so it can be written and read as a stream.
+/// An exported history (`.commitlapse`, or `.commitlapse` in older versions): one JSON value a line, so it can be written and read as a stream.
 ///
 /// Line 1 is the header:
 /// `{"gittime":1,"project":"demo","head":"<full id>","counted":true,"partial":false,"commits":4}`
@@ -14,7 +14,7 @@
 ///
 /// The file holds no export time and no folder path, so the same commit always gives the same bytes.
 /// Author email addresses are left out, though a commit message can still mention one.
-namespace gittime
+namespace commitlapse
 
 pub const FORMAT_VERSION: u64 = 1
 

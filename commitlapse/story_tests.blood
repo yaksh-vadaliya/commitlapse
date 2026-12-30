@@ -1,4 +1,4 @@
-namespace gittime
+namespace commitlapse
 
 test "finds the big moments in order" {
     let ms = find_moments(test_timeline())

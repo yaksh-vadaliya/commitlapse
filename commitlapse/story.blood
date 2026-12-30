@@ -1,5 +1,5 @@
 /// Story mode: the moments worth stopping at. Pure.
-namespace gittime
+namespace commitlapse
 
 pub struct Moment {
     pub at: u64

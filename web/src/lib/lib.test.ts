@@ -4,7 +4,7 @@ import { Stalled, watch } from './download';
 import { ADDED, DELETED, FormatError, MODIFIED, readHistory, type Frame } from './format';
 import { Cursor, dateText, paceOf, pickUnit, stepsBy } from './timeline';
 
-/** The same bytes as the "the file format" test in gittime/export_tests.blood. */
+/** The same bytes as the "the file format" test in commitlapse/export_tests.blood. */
 const DEMO = `{"gittime":1,"project":"demo","head":"ddddddd","counted":true,"partial":false,"commits":4}
 {"id":"aaaaaaa","by":"Ana","t":1704110400,"z":0,"msg":"one","c":[["README.md","A",10,0],["src/app.ts","A",40,0]]}
 {"id":"bbbbbbb","by":"Ben","t":1704196800,"z":0,"msg":"two","c":[[1,"M",25,5]]}
@@ -41,9 +41,9 @@ describe('reading a file', () => {
 
   test.each([
     ['', 'empty'],
-    ['hello', 'not a .gittime file'],
-    ['[1]', 'not a .gittime file'],
-    ['{"a":1}', 'not a .gittime file'],
+    ['hello', 'not an exported history'],
+    ['[1]', 'not an exported history'],
+    ['{"a":1}', 'not an exported history'],
     ['{"gittime":2}', 'version 2'],
     [DEMO.split('\n').slice(0, 3).join('\n'), 'cut short'],
     [DEMO.split('\n')[0]!.replace('4}', '0}'), 'no commits'],

@@ -46,7 +46,7 @@ git -C /work/repo.git rev-parse --quiet --verify HEAD^0 >/dev/null 2>&1 || stop 
 echo "@head $(git -C /work/repo.git rev-parse HEAD)" >&2
 echo "@stage read" >&2
 [ "$detail" = lines ] && fast='' || fast=--fast
-gittime export /work/repo.git --name "$owner/$name" $fast -o /work/out.gz >&2 || stop read
+commitlapse export /work/repo.git --name "$owner/$name" $fast -o /work/out.gz >&2 || stop read
 rm -rf /work/repo.git
 echo "@stage save" >&2
 cat /work/out.gz

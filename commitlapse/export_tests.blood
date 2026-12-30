@@ -1,4 +1,4 @@
-namespace gittime
+namespace commitlapse
 
 test "the file format" {
     let lines = encode(test_timeline()).to_str()?.split("\n")

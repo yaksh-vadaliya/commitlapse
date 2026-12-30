@@ -49,7 +49,7 @@ export async function latestCommit({ owner, name }: Repo, ask: typeof fetch = fe
   try {
     answer = await ask(`https://github.com/${owner}/${name}.git/git-upload-pack`, {
       method: 'POST',
-      headers: { 'Git-Protocol': 'version=2', 'Content-Type': 'application/x-git-upload-pack-request', 'User-Agent': 'git/2.47 (gittime)' },
+      headers: { 'Git-Protocol': 'version=2', 'Content-Type': 'application/x-git-upload-pack-request', 'User-Agent': 'git/2.47 (commitlapse)' },
       body: ASK_HEAD,
       redirect: 'error',
       signal: AbortSignal.timeout(10_000),

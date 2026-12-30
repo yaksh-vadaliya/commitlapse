@@ -1,4 +1,4 @@
-namespace gittime
+namespace commitlapse
 
 test "ticks add up to whole commits" {
     let p = Player.new(100)

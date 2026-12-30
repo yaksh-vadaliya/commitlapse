@@ -7,7 +7,7 @@ import * as config from './config.ts';
 import type { Replay } from './db.ts';
 
 const run = promisify(execFile);
-const LOCALLY = 'You can still run "gittime export" on your computer and open the file here.';
+const LOCALLY = 'You can still run "commitlapse export" on your computer and open the file here.';
 
 /** A failure to show to the person who asked. Trying again would not help. */
 export class JobFailure extends Error {}

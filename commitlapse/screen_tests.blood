@@ -1,4 +1,4 @@
-namespace gittime
+namespace commitlapse
 
 priv fn shot(a: App, cols: u16, rows: u16) -> tui.TestApp<Msg> {
     let t = tui.TestApp.new<Msg>(cols, rows)

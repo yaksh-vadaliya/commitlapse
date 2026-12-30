@@ -1,22 +1,22 @@
 /// Command-line parsing. Pure.
-namespace gittime
+namespace commitlapse
 
 pub const VERSION: str = "0.1.0"
 
 pub const HELP: str = """
-    gittime: play a Git project's history in the terminal
+    commitlapse: play a Git project's history in the terminal
 
     Usage:
-      gittime [PATH] [options]           Play the history of the repository at PATH (default: .)
-      gittime export [PATH] [options]    Write the history to a file for the web player
-      gittime log [PATH] [options]       Print the history as text, oldest first
+      commitlapse [PATH] [options]           Play the history of the repository at PATH (default: .)
+      commitlapse export [PATH] [options]    Write the history to a file for the web player
+      commitlapse log [PATH] [options]       Print the history as text, oldest first
 
     Options:
       --fast            Skip line counts. Bars show how often files change instead.
       --max N           Read only the newest N commits
       --reader WHICH    auto, blood or git (default: auto)
       -o FILE           For export: where to write. FILE.gz is compressed, - is stdout.
-                        (default: PROJECT.gittime)
+                        (default: PROJECT.commitlapse)
       --name NAME       For export: the project name to show (default: the folder's name)
       --stat            For log: also list each commit's changes
       -h, --help        Show this help

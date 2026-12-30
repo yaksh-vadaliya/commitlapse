@@ -1,5 +1,5 @@
 /// Jump to a date, or to the first or last commit of a file. Pure.
-namespace gittime
+namespace commitlapse
 
 @derive(Copy)
 pub enum Target {

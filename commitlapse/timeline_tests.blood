@@ -1,4 +1,4 @@
-namespace gittime
+namespace commitlapse
 
 /// A commit by `author`, `day` days after 2024-01-01.
 pub fn test_commit(id: str, author: str, day: i64) -> CommitInfo {

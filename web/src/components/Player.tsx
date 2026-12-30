@@ -337,7 +337,7 @@ export default function Player({ demos }: { demos: Demo[] }) {
       <header>
         <Hourglass part={last > 0 ? Math.min(step, last) / last : 0} running={playing} turns={turns} />
         <div>
-          <h1><a href={import.meta.env.BASE_URL}>Git Time Machine</a></h1>
+          <h1><a href={import.meta.env.BASE_URL}>Commitlapse</a></h1>
           <p>Watch a Git project's files appear, grow, shrink and disappear.</p>
         </div>
       </header>
@@ -353,7 +353,7 @@ export default function Player({ demos }: { demos: Demo[] }) {
           <input
             ref={chooser}
             type="file"
-            accept=".gittime,.gz"
+            accept=".commitlapse,.gittime,.gz"
             hidden
             onChange={(e) => {
               const file = e.target.files?.[0];

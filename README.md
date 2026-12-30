@@ -1,33 +1,33 @@
-# Git Time Machine
+# Commitlapse
 
-`gittime` plays a Git project's history like a video in your terminal. Files appear, grow, shrink and disappear as commits go by. It is written in [Blood](https://github.com/anomalyco/blood).
+`commitlapse` plays a Git project's history like a video in your terminal. Files appear, grow, shrink and disappear as commits go by. It is written in [Blood](https://github.com/anomalyco/blood).
 
-![gittime playing the history of Express](web/public/gittime.gif)
+![commitlapse playing the history of Express](web/public/gittime.gif)
 
-**[Try it in your browser](https://git-time-machine-eight.vercel.app)**
+**[Try it in your browser](https://commitlapse.vercel.app)**
 
 The browser player opens an exported history without uploading it.
 
-This repository has three parts: `gittime/` is the terminal program, `web/` is the browser player, and `server/` is an optional service that plays public GitHub links.
+This repository has three parts: `commitlapse/` is the terminal program, `web/` is the browser player, and `server/` is an optional service that plays public GitHub links.
 
 ## Install
 
 You need a Mac with Apple Silicon, macOS 15 or newer, the Xcode Command Line Tools, and Blood 0.0.26.
 
 ```sh
-cd gittime
-blood build gittime.main -o gittime
-./gittime ~/code/some-project
+cd commitlapse
+blood build commitlapse.main -o commitlapse
+./commitlapse ~/code/some-project
 ```
 
 ## Use
 
 ```sh
-gittime                      # play the repository in this folder
-gittime path/to/repo --fast  # skip line counts
-gittime --max 500            # only the newest 500 commits
-gittime log --stat           # the same history as text
-gittime export -o app.gittime.gz
+commitlapse                      # play the repository in this folder
+commitlapse path/to/repo --fast  # skip line counts
+commitlapse --max 500            # only the newest 500 commits
+commitlapse log --stat           # the same history as text
+commitlapse export -o app.commitlapse.gz
 ```
 
 | Key | Action |
@@ -60,7 +60,7 @@ npm run dev
 
 Drop an exported file on the page. "Save as video" plays the replay from the start and saves it as a video file, all in the browser. The page's security policy blocks connections to any other site. Commits are grouped by day, week or month so that any project plays in about 90 seconds. `web/public/demos` holds Express, React and VS Code.
 
-An exported file contains file names, author names and commit messages. Treat it as private if the project is. The format is described in [gittime/export.blood](gittime/export.blood).
+Older exports end in `.gittime` and still open. An exported file contains file names, author names and commit messages. Treat it as private if the project is. The format is described in [commitlapse/export.blood](commitlapse/export.blood).
 
 ## Public GitHub links
 
@@ -76,7 +76,7 @@ How a link becomes a replay:
 
 1. The API checks the link, asks GitHub for the latest commit, and answers at once when that version is saved.
 2. Otherwise it adds a job to the queue in PostgreSQL.
-3. The dispatcher starts a new container, which makes a light clone, runs `gittime export` and prints the result.
+3. The dispatcher starts a new container, which makes a light clone, runs `commitlapse export` and prints the result.
 4. The dispatcher saves that in S3-compatible storage and removes the container and its disk.
 
 A job container is not root, can't write to its system, has no passwords, and can reach nothing but github.com, through a proxy. Nothing from a repository is ever run.
@@ -100,7 +100,7 @@ The website works without the server too. The box for links then hides itself, a
 
 ## Two readers
 
-`gittime` reads history with Blood's own `git` library, or by running `git log` and parsing it. By default it uses the library for small repositories, and `git` when a pack is over 8 MB or the library can't open the repository. `--reader blood` or `--reader git` forces one.
+`commitlapse` reads history with Blood's own `git` library, or by running `git log` and parsing it. By default it uses the library for small repositories, and `git` when a pack is over 8 MB or the library can't open the repository. `--reader blood` or `--reader git` forces one.
 
 Measured on 30 December 2026 on an Apple Silicon Mac, exporting from local clones:
 
@@ -116,10 +116,10 @@ The library can read light clones (`--filter=blob:none`). It is slow on large pa
 ## Tests
 
 ```sh
-cd gittime && blood test && blood check   # 46 tests, some over random histories
+cd commitlapse && blood test && blood check   # 46 tests, some over random histories
 cd web && npm test                        # 17 tests
 tests/edge_cases.sh                       # builds awkward repositories and compares with git
-tests/check_repo.py gittime/gittime REPO  # compares any repository with git
+tests/check_repo.py commitlapse/commitlapse REPO  # compares any repository with git
 cd server && npm install && npm test      # 7 tests
 server/test/limits.sh                     # makes the running server hit every limit
 ```
@@ -128,7 +128,7 @@ On Express and React, every commit, every net line change and every final file s
 
 ## How it differs from Gource
 
-[Gource](https://gource.io) draws a project as a moving tree with people flying around it, in its own window. It shows activity well. `gittime` shows amounts: which files are largest, by exact line count, at any commit. It runs in a terminal, steps backwards, jumps to a file or date, and picks out the big moments.
+[Gource](https://gource.io) draws a project as a moving tree with people flying around it, in its own window. It shows activity well. `commitlapse` shows amounts: which files are largest, by exact line count, at any commit. It runs in a terminal, steps backwards, jumps to a file or date, and picks out the big moments.
 
 ## Notes on Blood
 

@@ -1,5 +1,5 @@
 /**
- * Reads a `.gittime` file as a stream. The format is described in gittime/export.blood.
+ * Reads an exported history as a stream. The format is described in commitlapse/export.blood.
  *
  * A file can come from anyone, so every field is checked. Changes go into flat arrays: a large
  * project has half a million of them.
@@ -78,11 +78,11 @@ class Builder {
     try {
       value = JSON.parse(text);
     } catch {
-      if (this.line === 1) throw new FormatError('This is not a .gittime file.');
+      if (this.line === 1) throw new FormatError('This is not an exported history.');
       this.fail('is damaged');
     }
     if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-      throw new FormatError('This is not a .gittime file.');
+      throw new FormatError('This is not an exported history.');
     }
     return value as Record<string, unknown>;
   }
@@ -100,7 +100,7 @@ class Builder {
   }
 
   private header(row: Record<string, unknown>): void {
-    if (typeof row.gittime !== 'number') throw new FormatError('This is not a .gittime file.');
+    if (typeof row.gittime !== 'number') throw new FormatError('This is not an exported history.');
     if (row.gittime !== 1) {
       throw new FormatError(`This file uses version ${row.gittime} of the format, and this page reads version 1.`);
     }

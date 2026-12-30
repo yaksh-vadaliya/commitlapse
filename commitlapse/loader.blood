@@ -6,7 +6,7 @@
 ///   through one 256 KB window, and reloads it whenever a delta points somewhere else.
 ///
 /// Neither runs anything from the repository, writes to it, or uses the network.
-namespace gittime
+namespace commitlapse
 
 @derive(Copy, Eq, Show)
 pub enum Reader {
@@ -67,7 +67,7 @@ pub fn load(path: str, o: LoadOptions) -> Timeline needs { std.sys.Fs, std.sys.P
     let packs = survey_packs(repo.packs_dir())
     let opts = LoadOptions { ..o }
     if packs.light && !o.fast {
-        std.sys.Stdio.eprintln("gittime: this is a light clone without file contents, so there are no line counts")
+        std.sys.Stdio.eprintln("commitlapse: this is a light clone without file contents, so there are no line counts")
         opts.fast = true
     }
     if o.reader is .Git || (o.reader is .Auto && packs.largest > LARGE_PACK && git_works()) {

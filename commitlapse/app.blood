@@ -1,5 +1,5 @@
 /// What the player window knows, and what each key does to it. Pure: `screen.blood` draws it.
-namespace gittime
+namespace commitlapse
 
 /// Sent by the background clock.
 @derive(Copy)

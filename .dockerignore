@@ -1,6 +1,6 @@
 **
-!gittime/*.blood
-!gittime/package.lock
+!commitlapse/*.blood
+!commitlapse/package.lock
 !server/job
 !server/src
 !server/package*.json

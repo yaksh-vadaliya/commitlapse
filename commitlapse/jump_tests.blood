@@ -1,4 +1,4 @@
-namespace gittime
+namespace commitlapse
 
 test "reads whole and partial dates" {
     assert parse_day("1970-01-02") == .Some(1)

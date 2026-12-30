@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Check gittime against git itself on one repository.
+"""Check commitlapse against git itself on one repository.
 
-    check_repo.py GITTIME REPO [--fast]
+    check_repo.py COMMITLAPSE REPO [--fast]
 
 For both readers: the commits equal `git log --first-parent --reverse`, every change has the counts
 of `git log --numstat` (or the same net change, since diff methods can pair lines differently), and
@@ -60,16 +60,16 @@ def git_numstat(repo):
 
 
 def main():
-    gittime, repo = sys.argv[1:3]
+    commitlapse, repo = sys.argv[1:3]
     fast = "--fast" in sys.argv
     flags = ["--fast"] if fast else []
     log = [l.split(" ", 1) for l in git(repo, "log", "--first-parent", "--reverse", "--format=%H %s").splitlines()]
     want = None if fast else git_numstat(repo)
     failures, exports = [], []
     for reader in ("blood", "git"):
-        raw = run(gittime, "export", repo, "--reader", reader, "-o", "-", *flags)
+        raw = run(commitlapse, "export", repo, "--reader", reader, "-o", "-", *flags)
         exports.append(raw)
-        if raw != run(gittime, "export", repo, "--reader", reader, "-o", "-", *flags):
+        if raw != run(commitlapse, "export", repo, "--reader", reader, "-o", "-", *flags):
             failures.append(f"{reader}: two exports differ")
         commits, sizes = read_export(raw)
         if [(i, m) for i, m, _ in commits] != [(h[:7], m) for h, m in log]:

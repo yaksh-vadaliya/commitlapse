@@ -1,11 +1,11 @@
 #!/bin/sh
-# Builds small awkward repositories in a temporary folder and checks gittime on each.
-#   tests/edge_cases.sh [path/to/gittime]
+# Builds small awkward repositories in a temporary folder and checks commitlapse on each.
+#   tests/edge_cases.sh [path/to/commitlapse]
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
-bin=${1:-$here/../gittime/gittime}
+bin=${1:-$here/../commitlapse/commitlapse}
 bin=$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")
-work=$(mktemp -d "${TMPDIR:-/tmp}/gittime-edge.XXXXXX")
+work=$(mktemp -d "${TMPDIR:-/tmp}/commitlapse-edge.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 cd "$work" || exit 1
 fails=0

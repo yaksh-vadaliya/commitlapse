@@ -1,4 +1,4 @@
-namespace gittime
+namespace commitlapse
 
 priv fn refused(b: [u8]) -> bool { try { let _ = parse_log(b)?; false } catch { LoadError { .. } => true } }
 

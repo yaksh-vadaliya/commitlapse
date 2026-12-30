@@ -1,7 +1,7 @@
 Package {
-    name: "gittime"
+    name: "commitlapse"
     version: "0.1.0"
-    entry: "gittime.main"
+    entry: "commitlapse.main"
     caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio]
     ffi: Ffi {}
     deps: [
