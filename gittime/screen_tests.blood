@@ -1,0 +1,161 @@
+namespace gittime
+
+priv fn shot(a: App, cols: u16, rows: u16) -> tui.TestApp<Msg> {
+    let t = tui.TestApp.new<Msg>(cols, rows)
+    t.draw { mut v => draw(a, mut v) }
+    t
+}
+
+priv fn press_all(mut a: App, keys: str) { for k in keys.chars() { let _ = a.key(k, 0) } }
+
+test "the first frame at 80x24" {
+    let a = App.new(test_timeline())
+    let s = shot(a, 80, 24)
+    assert s.row(0).starts_with("demo")
+    assert s.row(0).contains("2024-01-01  commit 1 of 4")
+    assert s.row(1).starts_with("aaaaaaa commit aaaaaaa")
+    assert s.row(2).starts_with("by Ana")
+    assert s.row(2).contains("+2 added")
+    assert s.contains("+ src/app.ts")
+    assert s.contains("2 files, 50 lines")
+    assert s.row(23).contains("Space play")
+    assert s.row(23).contains("q quit")
+}
+
+test "nothing overlaps or spills at many window sizes" {
+    let a = App.new(test_timeline())
+    a.go(2, "a note")
+    for cols in [20u64, 40, 80, 81, 132, 250] {
+        for rows in [5u64, 10, 13, 24, 50] {
+            let s = shot(a, cols.to_u16(), rows.to_u16())
+            assert s.row(0).len() > 0
+            if cols >= 80 && rows >= 13 {
+                assert s.contains("commit 3 of 4")
+                assert s.contains("- README.md")
+                assert s.row(rows - 1).contains("quit")
+                assert tui.lint_layout(s.rt.view.decl, s.rt.laid).len() == 0
+            }
+        }
+    }
+}
+
+test "bars scale to the largest file" {
+    assert bar_text(10, 10, 4) == "████"
+    assert bar_text(5, 10, 4) == "██"
+    assert bar_text(1, 1_000_000, 4) == "▏"
+    assert bar_text(0, 10, 4) == ""
+    assert bar_text(5, 0, 4) == ""
+    assert bar_text(3, 16, 2) == "▍"
+}
+
+test "the scrubber runs from end to end" {
+    assert scrubber_text(0, 5, 5) == "●────"
+    assert scrubber_text(4, 5, 5) == "━━━━●"
+    assert scrubber_text(0, 1, 3) == "●──"
+    assert scrubber_text(3, 9, 0) == ""
+}
+
+test "terminal codes in names and messages never reach the screen" {
+    let t = Timeline.new("p\u{1b}[31mwned", true, false)
+    let info = test_commit("a", "Eve\u{1b}]0;title\u{7}", 0)
+    info.summary = "hi \u{1b}[2J\u{202e}there 🎉"
+    t.push(info, [test_change("bad\u{1b}[5m.txt", .Added, 3, 0)])
+    let s = shot(App.new(move t), 80, 24)
+    let raw = s.ansi_str()
+    assert !raw.contains("\u{1b}[5m") && !raw.contains("\u{1b}[2J") && !raw.contains("\u{1b}]0;title") && !raw.contains("\u{202e}")
+    assert s.contains("there 🎉")
+}
+
+test "keys move, and stop at the ends" {
+    let a = App.new(test_timeline())
+    assert a.key(terminal.KEY_LEFT, 0) is .Redraw
+    assert a.cursor.at == 0
+    let _ = a.key(terminal.KEY_RIGHT, 0)
+    assert a.cursor.at == 1
+    let _ = a.key(terminal.KEY_END, 0)
+    assert a.cursor.at == 3
+    let _ = a.key(terminal.KEY_RIGHT, 0)
+    assert a.cursor.at == 3
+    let _ = a.key(terminal.KEY_HOME, 0)
+    assert a.cursor.at == 0
+    assert a.key('q', 0) is .Quit
+    assert a.key('c', terminal.MOD_CTRL) is .None
+    assert a.key('x', 0) is .None
+}
+
+test "playing follows the clock" {
+    let a = App.new(test_timeline())
+    assert !a.tick(1_000_000_000)
+    press_all(mut a, " ")
+    assert a.player.playing
+    assert a.tick(200_000_000)
+    assert a.cursor.at == 1
+    assert a.tick(1_000_000_000)
+    assert a.cursor.at == 3 && !a.player.playing
+}
+
+test "h and f switch what the bars show" {
+    let a = App.new(test_timeline())
+    press_all(mut a, "h")
+    assert a.view is .Hotspots
+    assert shot(a, 80, 24).contains("Hotspots")
+    press_all(mut a, "h")
+    assert a.view is .Largest
+    press_all(mut a, "f")
+    assert shot(a, 80, 24).contains("src/")
+    press_all(mut a, "f")
+    assert a.view is .Largest
+}
+
+test "without line counts it opens on hotspots" {
+    let t = Timeline.new("fast", false, false)
+    t.push(test_commit("a", "A", 0), [RawChange { path: "x", kind: .Added, lines: .None }])
+    let a = App.new(move t)
+    assert a.view is .Hotspots
+    press_all(mut a, "h")
+    assert a.view is .Hotspots
+    assert !shot(a, 80, 24).contains("lines")
+}
+
+test "jumping to a file, then to its other end" {
+    let a = App.new(test_timeline())
+    press_all(mut a, "/new.tz")
+    assert shot(a, 80, 24).contains("Jump to a file or date: new.tz")
+    let _ = a.key(terminal.KEY_BACKSPACE, 0)
+    let _ = a.key(terminal.KEY_LEFT, 0)
+    press_all(mut a, "s")
+    let _ = a.key(terminal.KEY_ENTER, 0)
+    assert a.cursor.at == 3
+    assert a.note.contains("src/new.ts")
+    press_all(mut a, "/app")
+    let _ = a.key(terminal.KEY_ENTER, 0)
+    assert a.cursor.at == 0
+    let _ = a.key(terminal.KEY_TAB, 0)
+    assert a.cursor.at == 3
+    let _ = a.key(terminal.KEY_TAB, 0)
+    assert a.cursor.at == 0
+}
+
+test "the prompt takes q, emoji and Escape" {
+    let a = App.new(test_timeline())
+    press_all(mut a, "/q🎉")
+    assert a.prompt == .Some("q🎉")
+    let _ = a.key(terminal.KEY_BACKSPACE, 0)
+    assert a.prompt == .Some("q")
+    let _ = a.key(terminal.KEY_ESCAPE, 0)
+    assert a.prompt == .None
+    press_all(mut a, "/nope")
+    let _ = a.key(terminal.KEY_ENTER, 0)
+    assert a.cursor.at == 0 && a.note.contains("Nothing matches")
+}
+
+test "s goes from moment to moment and back to the start" {
+    let a = App.new(test_timeline())
+    press_all(mut a, "s")
+    assert a.cursor.at == 1
+    assert shot(a, 80, 24).contains("★ 2/4  Contributor 2 arrives: Ben")
+    press_all(mut a, "sss")
+    assert a.cursor.at == 0
+    let _ = a.key(terminal.KEY_RIGHT, 0)
+    assert a.note == ""
+}

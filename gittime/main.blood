@@ -1,0 +1,87 @@
+/// Starts the app and reports errors.
+namespace gittime
+
+priv fn say(message: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("gittime: ${terminal.sanitize(message)}")
+}
+
+priv fn print_log(t: Timeline, stat: bool) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let out = std.bytes.Bytes.new()
+    for f in t.frames {
+        out.push_str("${f.id} ${terminal.sanitize(f.summary)}\n")
+        if stat {
+            for c in f.changes {
+                let mark = match c.kind { .Added => "A", .Modified => "M", .Deleted => "D" }
+                let counts = if c.lines is .Some(d) { "${d.added}\t${d.removed}" } else { "-\t-" }
+                out.push_str("$mark\t$counts\t${terminal.sanitize(t.paths[c.file.to_u64()])}\n")
+            }
+        }
+        if out.len() > 65_536 {
+            std.sys.Stdio.write_out(out)?
+            out.clear()
+        }
+    }
+    std.sys.Stdio.write_out(out)?
+}
+
+priv fn write_export(t: Timeline, to: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let body = encode(t)
+    if to == "-" {
+        std.sys.Stdio.write_out(body)?
+        return
+    }
+    let path = if to.len() > 0 { to.clone() } else { "${t.project}.gittime" }
+    let bytes: Vec<u8> = if path.ends_with(".gz") { std.compress.gzip.compress(body) } else { std.bytes.Bytes.into_vec(move body) }
+    let size = bytes.len()
+    std.sys.Fs.write(path, bytes)?
+    std.sys.Stdio.eprintln("Wrote ${grouped(t.frames.len())} commits to ${terminal.sanitize(path)} (${grouped((size + 1023) / 1024)} KB)")
+    std.sys.Stdio.eprintln("It holds file names, author names and commit messages, so share it with that in mind.")
+}
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemStdio, std.sys.SystemEnv, std.sys.Clock.Live,
+        std.os.Libc, std.os.ExitCleanup, std.tasks.PoolTasks,
+        terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys,
+    } {
+        try {
+            let a = parse_args(std.os.args())?
+            match a.verb {
+                .Help => { std.sys.Stdio.write_out(HELP)?; return 0 },
+                .Version => { std.sys.Stdio.write_out("gittime $VERSION\n")?; return 0 },
+                _ => (),
+            }
+            if a.verb is .Play && !(std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1)) {
+                say("playing needs a terminal. Try 'gittime log' or 'gittime export'.")
+                return 2
+            }
+            a.load.progress = std.sys.Stdio.is_tty(2)
+            let t = load(a.path, a.load)?
+            if a.name.len() > 0 { t.project = a.name.clone() }
+            match a.verb {
+                .Log => print_log(t, a.stat)?,
+                .Export => write_export(t, a.out)?,
+                _ => if !play(move t) {
+                    say("the terminal closed")
+                    return 1
+                },
+            }
+            0
+        } catch {
+            UsageError { message } => {
+                say("$message\nTry 'gittime --help'.")
+                2
+            },
+            LoadError { message } => {
+                say(message)
+                1
+            },
+            // `gittime log | head` closes the pipe early, which is fine.
+            std.sys.IoError { kind: .BrokenPipe, .. } => 0,
+            std.sys.IoError { kind, path } => {
+                say("$path: ${kind.message()}")
+                1
+            },
+        }
+    }
+}

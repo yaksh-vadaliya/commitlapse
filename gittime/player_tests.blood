@@ -1,0 +1,59 @@
+namespace gittime
+
+test "ticks add up to whole commits" {
+    let p = Player.new(100)
+    assert p.speed() == 5
+    p.toggle()
+    assert !p.tick(100_000_000)
+    assert p.tick(100_000_000)
+    assert p.at == 1
+    assert p.tick(1_000_000_000)
+    assert p.at == 6
+}
+
+test "a paused player stays put" {
+    let p = Player.new(10)
+    assert !p.tick(5_000_000_000)
+    assert p.at == 0
+}
+
+test "play stops on the last commit, and play again starts over" {
+    let p = Player.new(3)
+    p.toggle()
+    assert p.tick(1_000_000_000)
+    assert p.at == 2
+    assert !p.playing
+    p.toggle()
+    assert p.playing && p.at == 0
+}
+
+test "stepping pauses and stays inside" {
+    let p = Player.new(2)
+    p.toggle()
+    p.prev()
+    assert p.at == 0 && !p.playing
+    p.next()
+    p.next()
+    assert p.at == 1
+}
+
+test "speed has a top and a bottom" {
+    let p = Player.new(2)
+    for _ in 0..50 { p.faster() }
+    assert p.speed() == 5000
+    for _ in 0..50 { p.slower() }
+    assert p.speed() == 1
+}
+
+test "long projects start faster" {
+    assert Player.new(200).speed() == 5
+    assert Player.new(15_132).speed() == 250
+    assert Player.new(1).speed() == 5
+}
+
+test "a long sleep does not skip the history" {
+    let p = Player.new(1000)
+    p.toggle()
+    assert p.tick(std.u64.MAX)
+    assert p.at == 20
+}

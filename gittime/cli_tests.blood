@@ -1,0 +1,25 @@
+namespace gittime
+
+priv fn refuses(argv: [str]) -> bool { try { let _ = parse_args(argv)?; false } catch { UsageError { .. } => true } }
+
+test "reads the command line" {
+    let a = parse_args([])?
+    assert a.verb is .Play && a.path == "."
+    let b = parse_args(["export", "repo", "--fast", "--max", "50", "-o", "x.gz", "--name", "My app"])?
+    assert b.verb is .Export && b.path == "repo" && b.load.fast && b.load.max == 50 && b.out == "x.gz" && b.name == "My app"
+    let c = parse_args(["log", "--stat", "--reader", "git"])?
+    assert c.verb is .Log && c.stat && c.load.reader is .Git
+    assert parse_args(["--", "export"])?.path == "export"
+    assert parse_args(["x", "--help"])?.verb is .Help
+}
+
+test "refuses what makes no sense" {
+    assert refuses(["a", "b"])
+    assert refuses(["--max"])
+    assert refuses(["--max", "0"])
+    assert refuses(["--max", "-3"])
+    assert refuses(["--reader", "svn"])
+    assert refuses(["--nope"])
+    assert refuses(["-o", "x"])
+    assert refuses(["log", "--name", "x"])
+}

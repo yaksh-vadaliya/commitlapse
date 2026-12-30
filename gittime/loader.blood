@@ -1,0 +1,395 @@
+/// Reads Git history into a `Timeline`. Two readers do the same job:
+///
+/// - `Reader.Blood` uses the pure-Blood `git` library.
+/// - `Reader.Git` runs the `git` command and parses its output. It covers repositories the
+///   library can't open, and it is far faster on large ones: past 8 MB the library reads a pack
+///   through one 256 KB window, and reloads it whenever a delta points somewhere else.
+///
+/// Neither runs anything from the repository, writes to it, or uses the network.
+namespace gittime
+
+@derive(Copy, Eq, Show)
+pub enum Reader {
+    Auto
+    Blood
+    Git
+}
+
+@derive(Copy, Eq, Show)
+pub struct LoadOptions {
+    /// Skip line counts.
+    pub fast: bool = false
+    /// Only the newest `max` commits. `0` is all of them.
+    pub max: u64 = 0
+    pub reader: Reader = .Auto
+    /// Report progress on stderr.
+    pub progress: bool = false
+}
+
+/// Why a repository could not be read, in words for the person who asked.
+@derive(Eq, Show)
+pub struct LoadError { pub message: str }
+
+/// The library keeps a pack this small in memory. Past it, `Reader.Auto` uses `git`.
+priv const LARGE_PACK: u64 = 8_388_608
+
+/// Most output accepted from `git` (4 GB). Linux needs well under 1 GB.
+priv const MAX_LOG: u64 = 4_294_967_296
+
+pub fn describe(e: git.Error) -> str {
+    match e {
+        .NotARepo => "not a Git repository",
+        .RefNotFound => "there are no commits yet",
+        .BadRevSpec => "there are no commits yet, or the branches are stored in a way this reader does not know",
+        .ObjectNotFound => "an object is missing from the repository",
+        .UnsupportedFormat => "this repository uses a storage format that is not supported",
+        other => "the repository could not be read ($other)",
+    }
+}
+
+/// Loads the history of the repository at or above `path`.
+pub fn load(path: str, o: LoadOptions) -> Timeline needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { LoadError } {
+    let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if !exists { fail LoadError { message: "$path: no such folder" } }
+    let opened: Result<git.Repo, str> = try {
+        .Ok(git.open(path)?)
+    } catch {
+        git.Error.NotARepo => fail LoadError { message: "$path: ${describe(.NotARepo)}" },
+        std.sys.IoError { kind, path: at } => fail LoadError { message: "$at: ${kind.message()}" },
+        e => .Err(describe(e)),
+    }
+    let project = project_name(path)
+    let .Ok(repo) = opened else {
+        return load_with_git(path, project, o)?
+    }
+    if repo.root.len() > 0 && !repo.bare { project = project_name(repo.root) }
+
+    let packs = survey_packs(repo.packs_dir())
+    let opts = LoadOptions { ..o }
+    if packs.light && !o.fast {
+        std.sys.Stdio.eprintln("gittime: this is a light clone without file contents, so there are no line counts")
+        opts.fast = true
+    }
+    if o.reader is .Git || (o.reader is .Auto && packs.largest > LARGE_PACK && git_works()) {
+        return load_with_git(path, project, opts)?
+    }
+    try {
+        load_with_blood(repo, project, opts)?
+    } catch {
+        git.Error.RefNotFound => fail LoadError { message: "$path: ${describe(.RefNotFound)}" },
+        std.sys.IoError { kind, path: at } => fail LoadError { message: "$at: ${kind.message()}" },
+        e => {
+            if o.reader is .Blood { fail LoadError { message: "$path: ${describe(e)}" } }
+            load_with_git(path, project, opts)?
+        },
+    }
+}
+
+/// The last part of a path, without `.git`.
+priv fn project_name(path: str) -> str needs { std.sys.Fs } {
+    let full = std.path.normalize(std.sys.Fs.resolve(path) ?? path.clone())
+    let name = full.strip_suffix("/.git") ?? (full.strip_suffix(".git") ?? full.clone())
+    let cut = name.rfind("/") ?? return name
+    name[cut + 1..].clone()
+}
+
+@derive(Copy)
+priv struct Packs {
+    priv largest: u64
+    /// Git marks packs from a partial clone with a `.promisor` file.
+    priv light: bool
+}
+
+priv fn survey_packs(dir: str) -> Packs needs { std.sys.Fs } {
+    let found = Packs { largest: 0, light: false }
+    let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return found }
+    for e in entries {
+        if e.name.ends_with(".promisor") { found.light = true }
+        if e.name.ends_with(".pack") {
+            let st = std.sys.Fs.stat(std.path.join(dir, e.name)) catch { std.sys.IoError { .. } => continue }
+            found.largest = std.num.max(found.largest, st.len)
+        }
+    }
+    found
+}
+
+priv fn show_progress(done: u64, total: u64) needs { std.sys.Stdio } {
+    show_status(if done < total { "Reading history  ${grouped(done)} of ${grouped(total)} commits" } else { "" })
+}
+
+/// Replaces the status line on stderr. Losing it is harmless, so a failed write is ignored.
+priv fn show_status(text: str) needs { std.sys.Stdio } {
+    let _ = try std.sys.Stdio.write_err_bytes("\r\u{1b}[K$text")
+}
+
+// ---- Reader.Blood ----
+
+priv fn load_with_blood(repo: git.Repo, project: str, o: LoadOptions) -> Timeline needs { std.sys.Fs, std.sys.Stdio } fails { git.Error, std.sys.IoError } {
+    let store = git.object.Store.open(repo)?
+    let head = git.rev.rev_parse(repo, mut store, "HEAD")?
+    let walk = git.rev.Walk.new(git.rev.WalkOptions { first_parent: true, max_count: o.max, max_visited: std.u64.MAX })
+    walk.push(head)
+    let commits = walk.walk(mut store)?
+    // The walk is newest first.
+    commits.reverse()
+    let oldest = commits[0]
+    let partial = store.is_shallow(oldest.oid) || oldest.commit.parents.len() > 0
+    let t = Timeline.new(project, !o.fast, partial)
+    let before: Option<git.Oid> = .None
+    let total = commits.len()
+    for i in 0..total {
+        let c = commits[i].commit
+        if o.progress && i % 64 == 0 { show_progress(i, total) }
+        let diffs = git.diff.diff_trees(mut store, before, .Some(c.tree), git.diff.TreeDiffOptions.default())?
+        let raw: Vec<RawChange> = Vec.with_capacity(diffs.len())
+        for d in diffs {
+            let kind: ChangeKind = match d.kind {
+                .Added => .Added,
+                .Deleted => .Deleted,
+                .Modified | .TypeChanged => .Modified,
+            }
+            let lines: Option<LineDelta> = if o.fast { .None } else { count_lines(mut store, d)? }
+            raw.push(RawChange { path: d.path.clone(), kind, lines })
+        }
+        t.push(CommitInfo {
+            id: commits[i].oid.to_hex(),
+            author: c.author.name.clone(),
+            time: c.committer.timestamp,
+            zone: c.committer.tz_offset_min,
+            summary: subject_of(c.message),
+        }, raw)
+        before = .Some(c.tree)
+    }
+    if o.progress { show_progress(total, total) }
+    t
+}
+
+/// The subject as `git log` shows it: every line up to the first blank one, joined by spaces.
+pub fn subject_of(message: str) -> str {
+    let out = ""
+    for line in message.lines() {
+        let text = line.trim_end()
+        if text.len() == 0 {
+            if out.len() > 0 { break }
+            continue
+        }
+        if out.len() > 0 { out.push(" ") }
+        out.push(text)
+    }
+    out
+}
+
+/// Lines added and removed, or `.None` for a binary file or one too large to read. A file that
+/// turns binary loses all its lines, and one that turns into text gains them. Git shows `-` for
+/// both, which would leave the running size wrong from then on.
+priv fn count_lines(mut store: git.object.Store, d: git.diff.FileDiff) -> Option<LineDelta> needs { std.sys.Fs } fails { git.Error, std.sys.IoError } {
+    let old = read_side(mut store, d.old_oid, d.old_mode) catch { git.Error.ObjectTooLarge { .. } => return .None, _ => ? }
+    let new = read_side(mut store, d.new_oid, d.new_mode) catch { git.Error.ObjectTooLarge { .. } => return .None, _ => ? }
+    let r = git.diff.diff_blobs(old, new, 0)
+    if !r.is_binary { return .Some(LineDelta { added: r.stats.added, removed: r.stats.deleted }) }
+    let lost = git.diff.diff_blobs(old, [], 0)
+    if !lost.is_binary && lost.stats.deleted > 0 { return .Some(LineDelta { added: 0, removed: lost.stats.deleted }) }
+    let gained = git.diff.diff_blobs([], new, 0)
+    if !gained.is_binary && gained.stats.added > 0 { return .Some(LineDelta { added: gained.stats.added, removed: 0 }) }
+    .None
+}
+
+priv fn read_side(mut store: git.object.Store, oid: Option<git.Oid>, mode: u32) -> Vec<u8> needs { std.sys.Fs } fails { git.Error, std.sys.IoError } {
+    let .Some(id) = oid else { return [] }
+    // A submodule is a commit in another repository. Git counts it as this one line.
+    if mode & 0xF000 == 0xE000 {
+        let line = "Subproject commit ${id.to_hex()}\n"
+        return std.bytes.of_str(line)
+    }
+    store.read_blob(id)?
+}
+
+// ---- Reader.Git ----
+
+/// `git` with settings that stop it from paging, colouring, swapping objects, or downloading what
+/// a partial clone is missing.
+priv fn git_command(path: str, args: [str]) -> std.sys.Command {
+    let cmd = std.sys.command("env")
+    for a in ["GIT_NO_LAZY_FETCH=1", "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C", "git", "--no-pager", "--no-replace-objects", "-C"] { cmd.args.push(a.clone()) }
+    cmd.args.push(path.clone())
+    for a in args { cmd.args.push(a.clone()) }
+    cmd
+}
+
+priv fn git_works() -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("git")
+    cmd.args.push("--version")
+    try {
+        let _ = std.sys.Process.run(cmd)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+        std.sys.Nonzero { .. } => false,
+    }
+}
+
+priv fn run_git(path: str, args: [str]) -> Vec<u8> needs { std.sys.Process } fails { LoadError } {
+    let r = std.sys.run_bytes(git_command(path, args), MAX_LOG) catch {
+        e => fail LoadError { message: "could not run git: ${e.kind.message()}" },
+    }
+    if !(r.status is .Code(0)) {
+        let said = std.text.from_utf8_lossy(r.stderr).trim()
+        if said.contains("does not have any commits yet") { fail LoadError { message: "$path: ${describe(.RefNotFound)}" } }
+        fail LoadError { message: "$path: git said: $said" }
+    }
+    if r.truncated { fail LoadError { message: "$path: the history is too large, try --max" } }
+    r.stdout
+}
+
+priv fn load_with_git(path: str, project: str, o: LoadOptions) -> Timeline needs { std.sys.Process, std.sys.Stdio } fails { LoadError } {
+    if o.progress { show_status("Reading history with git...") }
+    defer if o.progress { show_status("") }
+    let args: Vec<str> = [
+        "log", "--first-parent", "-m", "--reverse", "-z", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv",
+        "--no-show-signature", "--no-notes", "--abbrev=4", "--date=format:%z", "--format=%x01%H%x00%an%x00%ct%x00%cd%x00%P%x00%s", "--raw",
+    ]
+    if !o.fast { args.push("--numstat") }
+    if o.max > 0 { args.push("--max-count=${o.max}") }
+    args.push("--")
+    let log = parse_log(run_git(path, args)?)?
+    if log.len() == 0 { fail LoadError { message: "$path: ${describe(.RefNotFound)}" } }
+
+    let shallow = std.text.from_utf8_lossy(run_git(path, ["rev-parse", "--is-shallow-repository"])?).trim() == "true"
+    let cut_short = log[0].parents.len() > 0
+    if cut_short && !shallow {
+        // The first commit shown has a parent. Start from everything that existed by then.
+        let empty = std.text.from_utf8_lossy(run_git(path, ["hash-object", "-t", "tree", "/dev/null"])?).trim()
+        let args: Vec<str> = ["diff-tree", "-r", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", "--abbrev=4", "--raw"]
+        if !o.fast { args.push("--numstat") }
+        args.push(empty)
+        args.push(log[0].info.id.clone())
+        let whole = std.bytes.Bytes.new()
+        whole.push_str("\u{1}\0\0\0\0\0\0")
+        whole.push_bytes(run_git(path, args)?)
+        let start = parse_log(whole)?
+        log[0].changes = start[0].changes.clone()
+    }
+    if !o.fast { mend_binary_flips(path, mut log)? }
+    let t = Timeline.new(project, !o.fast, cut_short || shallow)
+    for c in log { t.push(c.info, c.changes) }
+    t
+}
+
+/// What is known about a file while mending.
+@derive(Copy)
+priv struct Tracked {
+    priv lines: u64
+    /// Commit and change index of its last uncounted change, when nothing was counted since.
+    priv unsure: Option<(u64, u64)>
+}
+
+/// Fills in the changes where a file turned from text to binary or back. `git log` prints no
+/// counts for those, so once counted changes resume, the size before the first of them is read
+/// from the repository. Files that stay binary, which is nearly all of them, cost nothing.
+priv fn mend_binary_flips(path: str, mut log: Vec<LogEntry>) needs { std.sys.Process } fails { LoadError } {
+    let files: Map<str, Tracked> = Map.new()
+    for i in 0..log.len() {
+        for k in 0..log[i].changes.len() {
+            let c = log[i].changes[k].clone()
+            let known = files.lookup(c.path) ?? Tracked { lines: 0, unsure: .None }
+            if c.kind is .Added { known = Tracked { lines: 0, unsure: .None } }
+            let .Some(d) = c.lines else {
+                if c.kind is .Deleted { let _ = files.remove(c.path); continue }
+                if known.lines > 0 { log[i].changes[k].lines = .Some(LineDelta { added: 0, removed: known.lines }) }
+                files.insert(c.path.clone(), Tracked { lines: 0, unsure: .Some((i, k)) })
+                continue
+            }
+            if known.unsure is .Some(at) {
+                let before = if c.kind is .Deleted {
+                    d.removed
+                } else {
+                    let after = count_newlines(run_git(path, ["cat-file", "blob", "${log[i].info.id}:${c.path}"])?)
+                    if after + d.removed > d.added { after + d.removed - d.added } else { 0 }
+                }
+                let gone = if log[at.0].changes[at.1].lines is .Some(x) { x.removed } else { 0 }
+                if before > 0 { log[at.0].changes[at.1].lines = .Some(LineDelta { added: before, removed: gone }) }
+                known = Tracked { lines: before, unsure: .None }
+            }
+            let lines = known.lines + d.added
+            files.insert(c.path.clone(), Tracked { lines: if lines > d.removed { lines - d.removed } else { 0 }, unsure: .None })
+        }
+    }
+}
+
+/// Lines in `b`. A last line without a newline counts.
+priv fn count_newlines(b: [u8]) -> u64 {
+    let n: u64 = 0
+    for x in b { if x == '\n' { n += 1 } }
+    if b.len() > 0 && b[b.len() - 1] != '\n' { n + 1 } else { n }
+}
+
+/// One commit from `git log`.
+pub struct LogEntry {
+    pub info: CommitInfo
+    /// Parent IDs, separated by spaces.
+    pub parents: str
+    pub changes: Vec<RawChange>
+}
+
+priv fn next_field(b: [u8], mut at: u64) -> str fails { LoadError } {
+    if at >= b.len() { fail LoadError { message: "git's output ended early" } }
+    let end = std.bytes.find_byte(b, at, b.len(), 0)
+    let field = std.text.from_utf8_lossy(b[at..end])
+    at = end + 1
+    field
+}
+
+/// `+0530` as minutes.
+priv fn parse_zone(s: str) -> i32 {
+    let n = std.num.parse_i64(s.strip_prefix("+") ?? s.clone()) ?? 0
+    (n / 100 * 60 + n % 100).to_i32()
+}
+
+/// Parses `git log -z --raw --numstat` with the format in `load_with_git`. Every field ends in a
+/// NUL, which no path, name or message can contain, so nothing in a repository can pass for
+/// structure: fields are taken by position, and only a field where an entry must start is
+/// looked at for its kind.
+pub fn parse_log(b: [u8]) -> Vec<LogEntry> fails { LoadError } {
+    let out: Vec<LogEntry> = []
+    let at: u64 = 0
+    // Where to look for the next `--numstat` path among this commit's changes.
+    let expect: u64 = 0
+    while at < b.len() {
+        while at < b.len() && (b[at] == '\n' || b[at] == 0) { at += 1 }
+        if at >= b.len() { break }
+        if b[at] == 1 {
+            at += 1
+            let id = next_field(b, mut at)?
+            let author = next_field(b, mut at)?
+            let time = std.num.parse_i64(next_field(b, mut at)?) ?? 0
+            let zone = parse_zone(next_field(b, mut at)?)
+            let parents = next_field(b, mut at)?
+            let summary = next_field(b, mut at)?
+            out.push(LogEntry { info: CommitInfo { id, author, time, zone, summary }, parents, changes: [] })
+            expect = 0
+            continue
+        }
+        if out.len() == 0 { fail LoadError { message: "git's output was not understood" } }
+        let commit = out.len() - 1
+        if b[at] == ':' {
+            let head = next_field(b, mut at)?
+            let path = next_field(b, mut at)?
+            let kind: ChangeKind = match head.byte(head.len() - 1) { 'A' => .Added, 'D' => .Deleted, _ => .Modified }
+            out[commit].changes.push(RawChange { path, kind, lines: .None })
+            continue
+        }
+        let row = next_field(b, mut at)?
+        let one = row.find("\t") ?? fail LoadError { message: "git's output was not understood" }
+        let two = row.find_from("\t", one + 1) ?? fail LoadError { message: "git's output was not understood" }
+        let path = row[two + 1..].clone()
+        while expect < out[commit].changes.len() && out[commit].changes[expect].path != path { expect += 1 }
+        if expect >= out[commit].changes.len() { fail LoadError { message: "git's output was not understood" } }
+        if row.byte(0) != '-' {
+            let added = std.num.parse_u64(row[0..one].clone()) ?? 0
+            let removed = std.num.parse_u64(row[one + 1..two].clone()) ?? 0
+            out[commit].changes[expect].lines = .Some(LineDelta { added, removed })
+        }
+        expect += 1
+    }
+    out
+}

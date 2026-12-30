@@ -1,0 +1,181 @@
+namespace gittime
+
+/// A commit by `author`, `day` days after 2024-01-01.
+pub fn test_commit(id: str, author: str, day: i64) -> CommitInfo {
+    CommitInfo { id: id.clone(), author: author.clone(), time: 1_704_110_400 + day * 86_400, zone: 0, summary: "commit $id" }
+}
+
+pub fn test_change(path: str, kind: ChangeKind, added: u64, removed: u64) -> RawChange {
+    RawChange { path: path.clone(), kind, lines: .Some(LineDelta { added, removed }) }
+}
+
+/// Four commits: two files arrive, one grows, one leaves, one more arrives.
+pub fn test_timeline() -> Timeline {
+    let t = Timeline.new("demo", true, false)
+    t.push(test_commit("aaaaaaa", "Ana", 0), [test_change("README.md", .Added, 10, 0), test_change("src/app.ts", .Added, 40, 0)])
+    t.push(test_commit("bbbbbbb", "Ben", 1), [test_change("src/app.ts", .Modified, 25, 5)])
+    t.push(test_commit("ccccccc", "Ana", 40), [test_change("README.md", .Deleted, 0, 10)])
+    t.push(test_commit("ddddddd", "Cy", 41), [test_change("src/new.ts", .Added, 7, 0), test_change("src/app.ts", .Modified, 1, 0)])
+    t
+}
+
+/// A long random history. Some reports make no sense on purpose: deletes of missing files, adds
+/// of files that exist, and more lines removed than there are.
+priv fn random_timeline(mut tape: std.Tape, commits: u64) -> Timeline {
+    let t = Timeline.new("random", true, false)
+    // Room for only a few saved copies, so that long histories have to thin them out.
+    t.budget = 60
+    for i in 0..commits {
+        let raw: Vec<RawChange> = []
+        for _ in 0..tape.pick(4) {
+            let kind: ChangeKind = match tape.pick(3) { 0 => .Added, 1 => .Modified, _ => .Deleted }
+            let lines: Option<LineDelta> = if tape.pick(5) == 0 {
+                .None
+            } else {
+                .Some(LineDelta { added: tape.pick(50), removed: tape.pick(50) })
+            }
+            raw.push(RawChange { path: "dir${tape.pick(3)}/file${tape.pick(6)}", kind, lines })
+        }
+        t.push(test_commit("c$i", "p${tape.pick(4)}", i.to_i64()), raw)
+    }
+    t
+}
+
+test "sizes follow the commits" {
+    let t = test_timeline()
+    let c = Cursor.new(t)
+    assert c.files[0] == FileState { lines: 10, touches: 1, alive: true }
+    assert c.files[2].alive == false
+    c.seek(t, 1)
+    assert c.files[1].lines == 60
+    c.seek(t, 3)
+    assert c.files[0] == FileState { lines: 0, touches: 2, alive: false }
+    assert c.files[1] == FileState { lines: 61, touches: 3, alive: true }
+    assert c.size() == (2, 68)
+}
+
+test "seeking past the end stops at the last frame" {
+    let t = test_timeline()
+    let c = Cursor.new(t)
+    c.seek(t, 999)
+    assert c.at == 3
+}
+
+test "largest files come first, and a deleted file is seen leaving" {
+    let t = test_timeline()
+    let c = Cursor.new(t)
+    c.seek(t, 2)
+    let rows = c.top(t, .Largest, 10)
+    assert rows.len() == 2
+    assert rows[0] == Row { item: 1, value: 60, kind: .None }
+    assert rows[1] == Row { item: 0, value: 10, kind: .Some(.Deleted) }
+    c.seek(t, 3)
+    let after = c.top(t, .Largest, 1)
+    assert after.len() == 1
+    assert after[0] == Row { item: 1, value: 61, kind: .Some(.Modified) }
+}
+
+test "hotspots count commits, folders count files" {
+    let t = test_timeline()
+    let c = Cursor.new(t)
+    c.seek(t, 3)
+    let hot = c.top(t, .Hotspots, 5)
+    assert hot[0].item == 1 && hot[0].value == 3
+    let dirs = c.top(t, .Folders, 5)
+    assert dirs.len() == 1
+    assert t.folders[dirs[0].item.to_u64()] == "src/"
+    assert dirs[0].value == 2
+    assert dirs[0].kind == .Some(.Modified)
+}
+
+test "a binary or uncounted change has no lines" {
+    let t = Timeline.new("bin", true, false)
+    t.push(test_commit("a", "A", 0), [RawChange { path: "logo.png", kind: .Added, lines: .None }])
+    let c = Cursor.new(t)
+    assert c.files[0] == FileState { lines: 0, touches: 1, alive: true }
+    assert c.top(t, .Largest, 5).len() == 0
+    assert c.top(t, .Hotspots, 5).len() == 1
+}
+
+test "a text file that turns binary keeps its story straight" {
+    let t = Timeline.new("bin", true, false)
+    t.push(test_commit("a", "A", 0), [test_change("f", .Added, 9, 0)])
+    t.push(test_commit("b", "A", 1), [RawChange { path: "f", kind: .Deleted, lines: .None }])
+    let c = Cursor.new(t)
+    c.seek(t, 1)
+    assert !c.files[0].alive && c.files[0].lines == 0
+    c.seek(t, 0)
+    assert c.files[0].lines == 9
+}
+
+test "dates use the committer's own calendar, and wild dates don't crash" {
+    let t = Timeline.new("d", true, false)
+    let late = test_commit("a", "A", 0)
+    late.time = 1_704_153_000
+    late.zone = 60
+    t.push(late, [])
+    let wild = test_commit("b", "A", 0)
+    wild.time = std.i64.MAX
+    wild.zone = std.i32.MIN
+    t.push(wild, [])
+    let old = test_commit("c", "A", 0)
+    old.time = std.i64.MIN
+    t.push(old, [])
+    assert t.frames[0].date() == "2024-01-02"
+    assert t.frames[1].date().starts_with("9999-")
+    assert t.frames[2].date().len() > 0
+}
+
+test "grouped digits" {
+    assert grouped(0) == "0"
+    assert grouped(999) == "999"
+    assert grouped(1_000) == "1,000"
+    assert grouped(1_234_567) == "1,234,567"
+}
+
+test "property: walking forward then back gives the same states" (seed: u64, mut tape: std.Tape) {
+    let t = random_timeline(mut tape, 40)
+    let c = Cursor.new(t)
+    let seen: Vec<Vec<FileState>> = []
+    for i in 0..t.frames.len() {
+        c.seek(t, i)
+        seen.push(c.files.clone())
+    }
+    for k in 0..t.frames.len() {
+        let i = t.frames.len() - 1 - k
+        c.seek(t, i)
+        assert c.files == seen[i]
+    }
+}
+
+test "property: a jump lands on the state that walking reaches" (seed: u64, mut tape: std.Tape) {
+    let t = random_timeline(mut tape, 260)
+    let walker = Cursor.new(t)
+    let states: Vec<Vec<FileState>> = []
+    for i in 0..t.frames.len() {
+        for _ in walker.at..i { walker.seek(t, walker.at + 1) }
+        states.push(walker.files.clone())
+    }
+    let jumper = Cursor.new(t)
+    for _ in 0..30 {
+        let to = tape.pick(260)
+        jumper.seek(t, to)
+        assert jumper.at == to
+        assert jumper.files == states[to]
+        for f in 0..jumper.marks.len() {
+            let touched = false
+            for ch in t.frames[to].changes { if ch.file.to_u64() == f { touched = true } }
+            assert (jumper.marks[f] > 0) == touched
+        }
+    }
+}
+
+test "property: the top rows are the true top rows" (seed: u64, mut tape: std.Tape) {
+    let t = random_timeline(mut tape, 30)
+    let c = Cursor.new(t)
+    c.seek(t, tape.pick(30))
+    let all = c.top(t, .Largest, 1000)
+    let few = c.top(t, .Largest, 3)
+    for i in 0..few.len() { assert few[i] == all[i] }
+    for i in 1..std.num.max(all.len(), 1) { assert all[i - 1].value >= all[i].value }
+}

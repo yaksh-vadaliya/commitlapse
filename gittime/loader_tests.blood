@@ -1,0 +1,35 @@
+namespace gittime
+
+priv fn refused(b: [u8]) -> bool { try { let _ = parse_log(b)?; false } catch { LoadError { .. } => true } }
+
+test "parses git log output" {
+    let log = parse_log("\u{1}abc\0Ana\0\u{31}00\0+0530\0\0First\0\n:000000 100644 0000 1234 A\0a b\tc.txt\0:000000 100644 0000 1234 A\0logo.png\0\u{33}\t0\ta b\tc.txt\0-\t-\tlogo.png\0\u{1}def\0Ben\0\u{32}00\0-0130\0abc\0\0\n:100644 000000 1234 0000 D\0logo.png\0-\t-\tlogo.png\0")?
+    assert log.len() == 2
+    assert log[0].info == CommitInfo { id: "abc", author: "Ana", time: 100, zone: 330, summary: "First" }
+    assert log[0].changes.len() == 2
+    assert log[0].changes[0] == RawChange { path: "a b\tc.txt", kind: .Added, lines: .Some(LineDelta { added: 3, removed: 0 }) }
+    assert log[0].changes[1].lines == .None
+    assert log[1].info.zone == -90 && log[1].info.summary == "" && log[1].parents == "abc"
+    assert log[1].changes[0].kind == .Deleted
+}
+
+test "a commit with no changes, and a message that looks like structure" {
+    let log = parse_log("\u{1}a\0A\0\u{31}\0+0000\0\0:100644 fake M\0\u{1}b\0B\0\u{32}\0+0000\0a\0\u{1}sneaky\0")?
+    assert log.len() == 2
+    assert log[0].info.summary == ":100644 fake M" && log[0].changes.len() == 0
+    assert log[1].info.summary == "\u{1}sneaky"
+}
+
+test "broken output is refused, not guessed at" {
+    assert refused("hello")
+    assert refused("\u{1}abc\0Ana")
+    assert refused("\u{1}a\0A\0\u{31}\0+0000\0\0s\0\u{33}\t0\tnever-listed\0")
+    assert refused("\u{1}a\0A\0\u{31}\0+0000\0\0s\0:100644 x M\0")
+}
+
+test "subjects are joined the way git log joins them" {
+    assert subject_of("one\n\nbody") == "one"
+    assert subject_of("one\ntwo  \nthree\n\nbody") == "one two three"
+    assert subject_of("\n\n  \nlate\n") == "late"
+    assert subject_of("") == ""
+}

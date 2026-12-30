@@ -1,0 +1,231 @@
+/// Draws an `App`, and runs it in a terminal.
+///
+/// Paths, names and messages come from other people and can hold terminal codes, so they are only
+/// ever drawn with `text_untrusted`.
+namespace gittime
+
+priv const GREEN: u8 = 2
+priv const YELLOW: u8 = 3
+priv const RED: u8 = 1
+priv const CYAN: u8 = 6
+priv const GREY: u8 = 8
+
+/// Time between ticks: about 30 a second.
+priv const TICK_MS: i64 = 33
+
+priv fn ink(c: u8) -> ui.tokens.PackedColor { ui.tokens.PackedColor.ansi(c) }
+
+priv fn kind_ink(kind: Option<ChangeKind>, resting: u8) -> ui.tokens.PackedColor {
+    match kind {
+        .Some(.Added) => ink(GREEN),
+        .Some(.Modified) => ink(YELLOW),
+        .Some(.Deleted) => ink(RED),
+        .None => ink(resting),
+    }
+}
+
+/// The sign beside a changed file, so that colour is never the only clue.
+priv fn kind_sign(kind: Option<ChangeKind>) -> str {
+    match kind { .Some(.Added) => "+", .Some(.Modified) => "~", .Some(.Deleted) => "-", .None => " " }
+}
+
+/// A bar `value / most` of `width` cells long, in eighths of a cell. Never empty for a value
+/// above zero.
+pub fn bar_text(value: u64, most: u64, width: u64) -> str {
+    if most == 0 || value == 0 || width == 0 { return "" }
+    let eighths = std.num.max((value.to_f64() / most.to_f64() * (width * 8).to_f64()).to_u64(), 1)
+    let whole = std.num.min(eighths / 8, width)
+    let out = std.text.repeat("█", whole)
+    if whole < width {
+        out.push(match eighths % 8 { 1 => "▏", 2 => "▎", 3 => "▍", 4 => "▌", 5 => "▋", 6 => "▊", 7 => "▉", _ => "" })
+    }
+    out
+}
+
+/// `━━━━●────` for frame `at` of `len`.
+pub fn scrubber_text(at: u64, len: u64, width: u64) -> str {
+    if width == 0 { return "" }
+    let spot = if len > 1 { at * (width - 1) / (len - 1) } else { 0 }
+    let out = std.text.repeat("━", spot)
+    out.push("●")
+    out.push(std.text.repeat("─", width - 1 - spot))
+    out
+}
+
+priv fn view_title(v: View) -> str {
+    match v {
+        .Largest => "Largest files, by lines",
+        .Hotspots => "Hotspots: files changed by the most commits",
+        .Folders => "Folders, by number of files",
+    }
+}
+
+priv fn delta_text(c: Change) -> str {
+    match c.lines {
+        .Some(d) => "+${grouped(d.added)} -${grouped(d.removed)}",
+        .None => "",
+    }
+}
+
+priv fn draw_header(a: App, mut v: tui.View<Msg>) {
+    let f = a.timeline.frames[a.player.at]
+    v.row(tui.Box { width: .Fill, gap: 2 }) { mut v =>
+        v.text_untrusted(a.timeline.project, .{ bold: true, width: .Fill })
+        v.text(f.date())
+        v.text("commit ${grouped(a.player.at + 1)} of ${grouped(a.player.len)}")
+    }
+    v.row(tui.Box { width: .Fill, gap: 1 }) { mut v =>
+        v.text(f.id, .{ foreground: ink(YELLOW) })
+        v.text_untrusted(f.summary, .{ width: .Fill, bold: true })
+    }
+    let n = f.totals()
+    v.row(tui.Box { width: .Fill, gap: 2 }) { mut v =>
+        v.text_untrusted("by ${a.timeline.authors[f.author.to_u64()]}", .{ width: .Fill, foreground: ink(GREY) })
+        if a.timeline.partial && a.player.at == 0 {
+            v.text("starting point, older commits not shown", .{ foreground: ink(GREY) })
+        }
+        if n.added > 0 { v.text("+${grouped(n.added)} added", .{ foreground: ink(GREEN) }) }
+        if n.modified > 0 { v.text("~${grouped(n.modified)} changed", .{ foreground: ink(YELLOW) }) }
+        if n.deleted > 0 { v.text("-${grouped(n.deleted)} deleted", .{ foreground: ink(RED) }) }
+    }
+    v.text(scrubber_text(a.player.at, a.player.len, v.width().to_u64()), .{ foreground: ink(CYAN) })
+}
+
+priv fn draw_bars(a: App, mut v: tui.View<Msg>, count: u64) {
+    let width = v.width().to_u64()
+    let rows = a.cursor.top(a.timeline, a.view, count)
+    let (files, lines) = a.cursor.size()
+    v.row(tui.Box { width: .Fill, gap: 2 }) { mut v =>
+        v.text(view_title(a.view), .{ width: .Fill, foreground: ink(GREY) })
+        let total = if a.timeline.counted { "${grouped(files)} files, ${grouped(lines)} lines" } else { "${grouped(files)} files" }
+        v.text(total, .{ foreground: ink(GREY) })
+    }
+    if rows.len() == 0 {
+        v.text("Nothing to show at this commit.", .{ foreground: ink(GREY) })
+        return
+    }
+    let most = rows[0].value
+    let number = grouped(most).len()
+    // Names get two fifths of the window, and bars what is left.
+    let name = std.num.clamp(width * 2 / 5, 8, 60)
+    let used = name + number + 4
+    let bar = if width > used { width - used } else { 0 }
+    for r in rows {
+        let colour = kind_ink(r.kind, CYAN)
+        let label = if a.view is .Folders { a.timeline.folders[r.item.to_u64()].clone() } else { a.timeline.paths[r.item.to_u64()].clone() }
+        v.row(tui.Box { width: .Fill, gap: 1 }) { mut v =>
+            v.text(kind_sign(r.kind), .{ foreground: colour, width: .Fixed(1), bold: true })
+            v.text_untrusted(label, .{ width: .Fixed(name.to_u16()), cut: .Left, strike: r.kind is .Some(.Deleted) })
+            v.text(grouped(r.value), .{ width: .Fixed(number.to_u16()), align: .End })
+            v.text(bar_text(r.value, most, bar), .{ foreground: colour, width: .Fill })
+        }
+    }
+}
+
+priv fn draw_changes(a: App, mut v: tui.View<Msg>, count: u64) {
+    let changes = a.timeline.frames[a.player.at].changes.view_of()
+    let shown = if changes.len() > count { count - 1 } else { changes.len() }
+    v.text("This commit", .{ foreground: ink(GREY) })
+    if changes.len() == 0 { v.text("  no files changed", .{ foreground: ink(GREY) }) }
+    for i in 0..shown {
+        let c = changes[i]
+        v.row(tui.Box { width: .Fill, gap: 1 }) { mut v =>
+            v.text(kind_sign(.Some(c.kind)), .{ foreground: kind_ink(.Some(c.kind), GREY), width: .Fixed(1), bold: true })
+            v.text_untrusted(a.timeline.paths[c.file.to_u64()], .{ foreground: kind_ink(.Some(c.kind), GREY), cut: .Left, width: .Fill })
+            v.text(delta_text(c), .{ foreground: ink(GREY) })
+        }
+    }
+    if changes.len() > shown { v.text("  and ${grouped(changes.len() - shown)} more", .{ foreground: ink(GREY) }) }
+}
+
+priv fn draw_footer(a: App, mut v: tui.View<Msg>) {
+    if a.prompt.clone() is .Some(typed) {
+        v.row(tui.Box { width: .Fill, gap: 1 }) { mut v =>
+            v.text("Jump to a file or date:", .{ foreground: ink(CYAN) })
+            v.text_untrusted("${typed}▏", .{ width: .Fill, cut: .Left })
+            v.text("Enter go  Esc cancel", .{ foreground: ink(GREY) })
+        }
+        return
+    }
+    let state = if a.player.playing { "▶ ${grouped(a.player.speed())}/s" } else { "⏸ ${grouped(a.player.speed())}/s" }
+    let keys = if v.width() >= 100 {
+        "Space play  ←→ step  +- speed  Home End  h hotspots  f folders  s story  / jump  q quit"
+    } else {
+        "Space play ←→ step +- speed h hot f folders s story / jump q quit"
+    }
+    v.row(tui.Box { width: .Fill, gap: 2 }) { mut v =>
+        v.text(state, .{ foreground: ink(CYAN), bold: true })
+        v.text(keys, .{ width: .Fill, foreground: ink(GREY) })
+    }
+}
+
+/// Draws the whole window.
+pub fn draw(a: App, mut v: tui.View<Msg>) {
+    let height = v.height().to_u64()
+    // Everything but the bars and the list of changes: header 4, blank 1, title 1, blank 1, title 1,
+    // note 1 and footer 1.
+    let free = if height > 10 { height - 10 } else { 0 }
+    let list = std.num.clamp(free / 4, 2, 10)
+    let bars = if free > list { free - list } else { 1 }
+    v.col(tui.Box { width: .Fill, height: .Fill }) { mut v =>
+        draw_header(a, mut v)
+        v.col(tui.Box { width: .Fill, height: .Fill, padding: .{ top: 1 }, clip: true }) { mut v =>
+            draw_bars(a, mut v, bars)
+        }
+        if free > list {
+            v.col(tui.Box { width: .Fill, height: .Fixed((list + 1).to_u16()), clip: true }) { mut v => draw_changes(a, mut v, list) }
+        }
+        v.text_untrusted(a.note, .{ width: .Fill, height: .Fixed(1), foreground: ink(YELLOW), bold: true })
+        draw_footer(a, mut v)
+    }
+}
+
+priv fn on_event(mut a: App, ev: terminal.Event) -> tui.Action {
+    if ev is .Key { code, mods, kind, .. } {
+        if kind == terminal.KEY_RELEASE { return .None }
+        return a.key(code, mods)
+    }
+    .None
+}
+
+/// Plays `t` until the person quits. Answers whether the terminal behaved.
+pub fn play(move t: Timeline) -> bool needs {
+    std.sys.Env, std.sys.Clock, std.os.Libc, std.os.ExitCleanup, std.tasks.Tasks,
+    terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys,
+} {
+    let config = tui.RunConfig { title: "gittime", mouse: false }
+    let rt = tui.Runtime.new<Msg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
+    let wake = terminal.WakeChannel.open()
+    defer terminal.WakeChannel.close(move wake)
+    let waker = wake.waker()
+    // Two ticks at most can wait. When drawing falls behind, later ticks are dropped and playback
+    // slows down, so keys still answer at once.
+    let inbox = std.sync.Channel.new<Msg>(2)
+    defer std.sync.Channel.release(inbox)
+    let app = App.new(move t)
+    let status: i32 = 1
+    scope {
+        let clock = fork {
+            let last = std.sys.Clock.now()
+            loop {
+                std.sys.Clock.sleep(std.time.Duration { ns: TICK_MS * 1_000_000 })
+                let now = std.sys.Clock.now()
+                match inbox.try_send(.Tick(now - last)) {
+                    .Ok(_) => { let _ = waker.wake() },
+                    .Err(.Full { .. }) => (),
+                    .Err(.Closed { .. }) => break,
+                }
+                last = now
+            }
+        }
+        status = tui.run(
+            mut rt, mut app, config, wake, inbox,
+            { mut a, mut v => draw(a, mut v) },
+            { mut a, move msg => match msg { .Tick(ns) => if a.tick(ns) { .Redraw } else { .None } } },
+            { mut a, ev, _ => on_event(mut a, ev) },
+        )
+        std.sync.Channel.close(inbox)
+        std.tasks.Task.join_ok(move clock)
+    }
+    status == 0
+}

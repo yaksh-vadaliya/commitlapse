@@ -1,0 +1,78 @@
+/// Jump to a date, or to the first or last commit of a file. Pure.
+namespace gittime
+
+@derive(Copy)
+pub enum Target {
+    Date { at: u64 }
+    File { file: u32, first: u64, last: u64 }
+    Nothing
+}
+
+/// `2024`, `2024-03` or `2024-03-09` as days since 1970, at the start of that time.
+pub fn parse_day(s: str) -> Option<i64> {
+    let parts = s.split("-")
+    if parts.len() == 0 || parts.len() > 3 || parts[0].len() != 4 { return .None }
+    let nums: Vec<u64> = [0, 1, 1]
+    for i in 0..parts.len() {
+        if i > 0 && (parts[i].len() == 0 || parts[i].len() > 2) { return .None }
+        for k in 0..parts[i].len() {
+            let b = parts[i].byte(k)
+            if b < '0' || b > '9' { return .None }
+        }
+        nums[i] = std.num.parse_u64(parts[i]) ?? return .None
+    }
+    if nums[0] == 0 || nums[1] < 1 || nums[1] > 12 || nums[2] < 1 || nums[2] > 31 { return .None }
+    try {
+        let d = std.time.date(nums[0].to_i32(), std.time.Month(nums[1].to_u8()), std.time.Day(nums[2].to_u8()))?
+        .Some(std.time.days_from_civil(d))
+    } catch {
+        std.Malformed { .. } => .None,
+    }
+}
+
+/// How well `path` answers `query` (both lower case). Lower is better, `.None` is no match.
+priv fn match_rank(path: str, query: str) -> Option<u64> {
+    if path == query { return .Some(0) }
+    if path.ends_with("/$query") { return .Some(1) }
+    let base = path.rfind("/") ?? std.u64.MAX
+    let name = if base == std.u64.MAX { path.clone() } else { path[base + 1..].clone() }
+    if name.starts_with(query) { return .Some(2) }
+    if name.contains(query) { return .Some(3) }
+    if path.contains(query) { return .Some(4) }
+    .None
+}
+
+/// Finds what `query` names. A date goes to the first commit on or after it, or to the last
+/// commit when there is none. A file name may be a whole path or part of one: the closest match
+/// wins, then the shortest path.
+pub fn find_target(t: Timeline, query: str) -> Target {
+    let q = query.trim().lower()
+    if q.len() == 0 || t.frames.len() == 0 { return .Nothing }
+    if parse_day(q) is .Some(day) {
+        for i in 0..t.frames.len() {
+            if t.frames[i].day() >= day { return .Date(i) }
+        }
+        return .Date(t.frames.len() - 1)
+    }
+    let best: Option<(u64, u64, u64)> = .None
+    for i in 0..t.paths.len() {
+        if match_rank(t.paths[i].lower(), q) is .Some(rank) {
+            let len = t.paths[i].len()
+            let better = if best is .Some(b) { rank < b.0 || (rank == b.0 && len < b.1) } else { true }
+            if better { best = .Some((rank, len, i)) }
+        }
+    }
+    let .Some(hit) = best else { return .Nothing }
+    let file = hit.2.to_u32()
+    let first: Option<u64> = .None
+    let last: u64 = 0
+    for i in 0..t.frames.len() {
+        for c in t.frames[i].changes {
+            if c.file == file {
+                if first is .None { first = .Some(i) }
+                last = i
+            }
+        }
+    }
+    if first is .Some(f) { .File { file, first: f, last } } else { .Nothing }
+}

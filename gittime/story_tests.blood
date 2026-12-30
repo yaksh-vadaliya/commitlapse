@@ -1,0 +1,34 @@
+namespace gittime
+
+test "finds the big moments in order" {
+    let ms = find_moments(test_timeline())
+    assert ms.len() == 4
+    assert ms[0].at == 0 && ms[0].caption.contains("first commit") && ms[0].caption.contains("Busiest week starts: 2 commits")
+    assert ms[1].caption.contains("Ben") && ms[1].caption.contains("Biggest addition: 25 lines")
+    assert ms[2].caption.contains("Biggest deletion: 10 lines") && ms[2].caption.contains("39 days")
+    assert ms[3].caption.contains("Contributor 3 arrives: Cy")
+}
+
+test "a single commit has one moment" {
+    let t = Timeline.new("one", true, false)
+    t.push(test_commit("a", "A", 0), [])
+    let ms = find_moments(t)
+    assert ms.len() == 1
+    assert next_moment(ms, 0) == .Some(0)
+}
+
+test "a crowd is cut down to milestones" {
+    let t = Timeline.new("crowd", false, false)
+    for i in 0..30 { t.push(test_commit("c$i", "person $i", i.to_i64()), []) }
+    let arrivals: u64 = 0
+    for m in find_moments(t) { if m.caption.contains("arrives") { arrivals += 1 } }
+    // Numbers 2 to 5, 10 and 25. Number 1 is the first commit.
+    assert arrivals == 6
+}
+
+test "next moment wraps round" {
+    let ms = find_moments(test_timeline())
+    assert next_moment(ms, 0) == .Some(1)
+    assert next_moment(ms, 3) == .Some(0)
+    assert next_moment([], 0) == .None
+}

@@ -1,0 +1,96 @@
+/// Story mode: the moments worth stopping at. Pure.
+namespace gittime
+
+pub struct Moment {
+    pub at: u64
+    pub caption: str
+}
+
+/// Projects with more people than this get only the milestones below, or a popular project
+/// would stop at every other commit.
+priv const ALL_NEWCOMERS: u64 = 12
+
+priv fn is_milestone(n: u64) -> bool {
+    n <= 5 || n == 10 || n == 25 || n == 50 || n == 100 || n == 250 || n == 500 || n == 1000 || n == 2500 || n == 5000
+}
+
+priv fn plural(n: u64, one: str) -> str { if n == 1 { "1 $one" } else { "${grouped(n)} ${one}s" } }
+
+@derive(Copy)
+priv struct Week {
+    priv count: u64
+    priv first: u64
+}
+
+/// Every moment in order. Moments on the same commit share one caption.
+pub fn find_moments(t: Timeline) -> Vec<Moment> {
+    let found: Vec<Moment> = []
+    let n = t.frames.len()
+    if n == 0 { return found }
+    found.push(Moment { at: 0, caption: if t.partial { "Where this replay starts" } else { "The first commit" } })
+
+    let best_add: (u64, u64) = (0, 0)
+    let best_cut: (u64, u64) = (0, 0)
+    let gap: (i64, u64) = (0, 0)
+    let weeks: Map<i64, Week> = Map.new()
+    let seen: Vec<bool> = Vec.filled(t.authors.len(), false)
+    let people: u64 = 0
+    for i in 0..n {
+        let f = t.frames[i].totals()
+        // The first commit is already a moment, and is often the biggest addition of all.
+        if i > 0 {
+            let added = if t.counted { f.lines_added } else { f.added }
+            let cut = if t.counted { f.lines_removed } else { f.deleted }
+            if added > best_add.0 { best_add = (added, i) }
+            if cut > best_cut.0 { best_cut = (cut, i) }
+            let quiet = t.frames[i].time - t.frames[i - 1].time
+            if quiet > gap.0 { gap = (quiet, i) }
+        }
+        // Day 0 was a Thursday, so this starts weeks on Monday.
+        let week = std.i64.div_floor(t.frames[i].day() + 3, 7)
+        let so_far = weeks.lookup(week) ?? Week { count: 0, first: i }
+        weeks.insert(week, Week { count: so_far.count + 1, first: so_far.first })
+        let who = t.frames[i].author.to_u64()
+        if !seen[who] {
+            seen[who] = true
+            people += 1
+            if i > 0 && (t.authors.len() <= ALL_NEWCOMERS || is_milestone(people)) {
+                found.push(Moment { at: i, caption: "Contributor ${grouped(people)} arrives: ${t.authors[who]}" })
+            }
+        }
+    }
+    let unit = if t.counted { "line" } else { "file" }
+    if best_add.0 > 0 { found.push(Moment { at: best_add.1, caption: "Biggest addition: ${plural(best_add.0, unit)}" }) }
+    if best_cut.0 > 0 { found.push(Moment { at: best_cut.1, caption: "Biggest deletion: ${plural(best_cut.0, unit)}" }) }
+    let busiest = Week { count: 0, first: 0 }
+    for w in weeks.values_view() {
+        if w.count > busiest.count || (w.count == busiest.count && w.first < busiest.first) {
+            busiest = Week { count: w.count, first: w.first }
+        }
+    }
+    if busiest.count > 1 { found.push(Moment { at: busiest.first, caption: "Busiest week starts: ${plural(busiest.count, "commit")}" }) }
+    let days = gap.0 / 86_400
+    if days > 0 { found.push(Moment { at: gap.1, caption: "Back after the longest quiet gap: ${plural(days.to_u64(), "day")}" }) }
+
+    // Stable, so moments on one commit keep the order above.
+    found.sort_by { a, b => a.at.cmp(b.at) }
+    let out: Vec<Moment> = []
+    for m in found {
+        let last = out.len()
+        if last > 0 && out[last - 1].at == m.at {
+            out[last - 1].caption.push(" · ")
+            out[last - 1].caption.push(m.caption)
+        } else {
+            out.push(Moment { at: m.at, caption: m.caption.clone() })
+        }
+    }
+    out
+}
+
+/// The first moment after `at`, wrapping round to the first.
+pub fn next_moment(ms: Vec<Moment>, at: u64) -> Option<u64> {
+    for i in 0..ms.len() {
+        if ms[i].at > at { return .Some(i) }
+    }
+    if ms.len() > 0 { .Some(0) } else { .None }
+}

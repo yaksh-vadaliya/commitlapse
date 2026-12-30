@@ -1,0 +1,23 @@
+namespace gittime
+
+test "the file format" {
+    let lines = encode(test_timeline()).to_str()?.split("\n")
+    assert lines.len() == 6 && lines[5] == ""
+    assert lines[0] == "{\"gittime\":1,\"project\":\"demo\",\"head\":\"ddddddd\",\"counted\":true,\"partial\":false,\"commits\":4}"
+    assert lines[1] == "{\"id\":\"aaaaaaa\",\"by\":\"Ana\",\"t\":1704110400,\"z\":0,\"msg\":\"commit aaaaaaa\",\"c\":[[\"README.md\",\"A\",10,0],[\"src/app.ts\",\"A\",40,0]]}"
+    assert lines[3].contains("\"by\":0,") && lines[3].contains("\"c\":[[0,\"D\",0,10]]")
+    assert lines[4].contains("[\"src/new.ts\",\"A\",7,0],[1,\"M\",1,0]")
+}
+
+test "awkward text stays valid JSON, and unknown counts are left out" {
+    let t = Timeline.new("q\"\\", false, false)
+    let info = test_commit("a", "N\u{1b}\n", 0)
+    t.push(info, [RawChange { path: "a\"b\n🎉", kind: .Added, lines: .None }])
+    let text = encode(t).to_str()?
+    assert text.split("\n").len() == 3
+    assert text.contains("[\"a\\\"b\\n🎉\",\"A\"]")
+}
+
+test "encoding twice gives the same bytes" {
+    assert encode(test_timeline()).to_str()? == encode(test_timeline()).to_str()?
+}

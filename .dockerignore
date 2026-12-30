@@ -1,0 +1,12 @@
+**
+!gittime/*.blood
+!gittime/package.lock
+!server/job
+!server/src
+!server/package*.json
+!server/Dockerfile
+!web/src
+!web/public
+!web/package*.json
+!web/*.mjs
+!web/tsconfig.json

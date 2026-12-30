@@ -1,0 +1,102 @@
+# The whole service on one machine:
+#   server/setup.sh                      (once, writes server/.env)
+#   docker compose -f server/compose.yaml up --build --detach
+# Then open http://localhost:8080
+name: gittime
+
+x-app: &app
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+
+x-settings: &settings
+  DATABASE_URL: postgres://gittime:${POSTGRES_PASSWORD:?run server/setup.sh first}@database:5432/gittime
+  S3_ENDPOINT: http://storage:7070
+  S3_KEY: ${S3_KEY:?run server/setup.sh first}
+  S3_SECRET: ${S3_SECRET:?run server/setup.sh first}
+  VISITOR_SECRET: ${VISITOR_SECRET:?run server/setup.sh first}
+  # Limits. src/config.ts has the defaults.
+  MAX_MB_FAST: ${MAX_MB_FAST:-}
+  MAX_MB_LINES: ${MAX_MB_LINES:-}
+  JOB_SECONDS: ${JOB_SECONDS:-}
+  JOBS_AT_ONCE: ${JOBS_AT_ONCE:-}
+  JOB_MEMORY: ${JOB_MEMORY:-}
+  MAX_TIMELINE_KB: ${MAX_TIMELINE_KB:-}
+  ASKS_PER_MINUTE: ${ASKS_PER_MINUTE:-}
+  MAX_WAITING: ${MAX_WAITING:-}
+  KEEP_DAYS: ${KEEP_DAYS:-}
+  TRUST_PROXY: ${TRUST_PROXY:-}
+
+services:
+  database:
+    image: postgres:18-trixie
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: gittime
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run server/setup.sh first}
+    volumes: [database:/var/lib/postgresql]
+    networks: [data]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -h 127.0.0.1 -U gittime]
+      interval: 2s
+      retries: 30
+
+  # Any S3-compatible service works. To use one, set S3_ENDPOINT and drop this.
+  storage:
+    <<: *app
+    image: versity/versitygw:v1.12.0
+    command: [--port, ":7070", posix, /data]
+    environment:
+      ROOT_ACCESS_KEY: ${S3_KEY}
+      ROOT_SECRET_KEY: ${S3_SECRET}
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    volumes: [storage:/data]
+    networks: [data]
+
+  api:
+    <<: *app
+    build: { context: .., dockerfile: server/Dockerfile, target: api }
+    environment: *settings
+    depends_on: { database: { condition: service_healthy }, storage: { condition: service_started } }
+    networks: [data, outside]
+    # Only this machine. Put a web server with HTTPS in front before opening it to others.
+    ports: ["127.0.0.1:${PORT:-8080}:8080"]
+
+  dispatcher:
+    <<: *app
+    build: { context: .., dockerfile: server/Dockerfile, target: dispatcher }
+    environment: *settings
+    depends_on: { database: { condition: service_healthy }, storage: { condition: service_started }, proxy: { condition: service_started }, job-image: { condition: service_completed_successfully } }
+    networks: [data]
+    stop_grace_period: 30s
+    # Starting containers needs Docker, which is as powerful as root on the host. That is why this
+    # part listens on nothing, and is separate from the API.
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+
+  proxy:
+    <<: *app
+    build: { context: .., dockerfile: server/Dockerfile, target: proxy }
+    environment: { MAX_MB_FAST: "${MAX_MB_FAST:-}", MAX_MB_LINES: "${MAX_MB_LINES:-}" }
+    networks: [jobs, outside]
+
+  # Only builds the image that jobs run in.
+  job-image:
+    image: gittime-job
+    build: { context: .., dockerfile: server/job/Dockerfile }
+    entrypoint: ["true"]
+    network_mode: none
+
+networks:
+  data: { internal: true }
+  outside: {}
+  # Job containers sit here. It has no route to anything but the proxy, not even to the host.
+  jobs:
+    name: gittime-jobs
+    internal: true
+    driver_opts: { com.docker.network.bridge.gateway_mode_ipv4: isolated }
+
+volumes:
+  database: {}
+  storage: {}

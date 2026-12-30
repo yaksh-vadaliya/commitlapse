@@ -1,0 +1,161 @@
+/// What the player window knows, and what each key does to it. Pure: `screen.blood` draws it.
+namespace gittime
+
+/// Sent by the background clock.
+@derive(Copy)
+pub enum Msg {
+    /// Nanoseconds since the last tick.
+    Tick(u64)
+}
+
+/// The file last found with `/`, so that Tab can go between its two ends.
+@derive(Copy, Eq)
+pub struct Found {
+    pub file: u32
+    pub first: u64
+    pub last: u64
+}
+
+pub struct App {
+    pub timeline: Timeline
+    pub cursor: Cursor
+    pub player: Player
+    pub view: View
+    pub moments: Vec<Moment>
+    /// What has been typed after `/`, while the prompt is open.
+    pub prompt: Option<str>
+    /// One line above the footer: a caption, or where a jump went. The next move clears it.
+    pub note: str
+    pub found: Option<Found>
+}
+
+/// Opens at the first commit, paused. The timeline must not be empty.
+pub fn App.new(move t: Timeline) -> App requires t.frames.len() > 0 {
+    let cursor = Cursor.new(t)
+    let player = Player.new(t.frames.len())
+    let moments = find_moments(t)
+    let view: View = if t.counted { .Largest } else { .Hotspots }
+    App { timeline: t, cursor, player, view, moments, prompt: .None, note: "", found: .None }
+}
+
+priv fn App.sync(mut a: App) { a.cursor.seek(a.timeline, a.player.at) }
+
+/// Goes to a commit, pauses, and shows `note`.
+pub fn App.go(mut a: App, to: u64, note: str) {
+    a.player.go(to)
+    a.note = note.clone()
+    a.sync()
+}
+
+/// Moves playback on. Answers whether the screen changed.
+pub fn App.tick(mut a: App, ns: u64) -> bool {
+    if !a.player.tick(ns) { return false }
+    a.note = ""
+    a.sync()
+    true
+}
+
+priv fn App.next_story(mut a: App) {
+    if next_moment(a.moments, a.player.at) is .Some(i) {
+        let at = a.moments[i].at
+        let note = "★ ${i + 1}/${a.moments.len()}  ${a.moments[i].caption}"
+        a.go(at, note)
+    }
+}
+
+priv fn App.search(mut a: App, query: str) {
+    if query.trim().len() == 0 { return }
+    match find_target(a.timeline, query) {
+        .Date { at } => {
+            a.found = .None
+            a.go(at, "Jumped to ${a.timeline.frames[at].date()}")
+        },
+        .File { file, first, last } => {
+            a.found = .Some(Found { file, first, last })
+            a.go(first, "First commit of ${a.timeline.paths[file.to_u64()]}  (Tab: last commit)")
+        },
+        .Nothing => { a.note = "Nothing matches '$query'. Try a file name, or a date like 2024-03." },
+    }
+}
+
+priv fn App.other_end(mut a: App) {
+    let .Some(f) = a.found else { return }
+    let path = a.timeline.paths[f.file.to_u64()].clone()
+    if a.player.at == f.last {
+        a.go(f.first, "First commit of $path  (Tab: last commit)")
+    } else {
+        a.go(f.last, "Last commit of $path  (Tab: first commit)")
+    }
+}
+
+/// Arrows and other named keys arrive as codes in Unicode's private use area.
+priv fn is_printable(code: u32) -> bool { code >= 32 && code != 127 && !(code >= 0xE000 && code <= 0xF8FF) }
+
+/// Typing into the prompt.
+priv fn App.type_key(mut a: App, typed: str, code: u32) {
+    if code == terminal.KEY_ESCAPE {
+        a.prompt = .None
+    } else if code == terminal.KEY_ENTER {
+        a.prompt = .None
+        a.search(typed)
+    } else if code == terminal.KEY_BACKSPACE {
+        if typed.len() == 0 {
+            a.prompt = .None
+        } else {
+            a.prompt = .Some(typed[0..typed.floor_char_boundary(typed.len() - 1)].clone())
+        }
+    } else if is_printable(code) && typed.len() < 200 {
+        let next = typed.clone()
+        std.text.push_scalar(mut next, code)
+        a.prompt = .Some(next)
+    }
+}
+
+/// Handles one key press. Answers what the window should do.
+pub fn App.key(mut a: App, code: u32, mods: u8) -> tui.Action {
+    // Ctrl-C is left for `tui`, which quits.
+    if mods & (terminal.MOD_CTRL | terminal.MOD_ALT) != 0 { return .None }
+    if a.prompt.clone() is .Some(typed) {
+        a.type_key(typed, code)
+        return .Redraw
+    }
+    if code == 'q' { return .Quit }
+    if code == ' ' {
+        a.player.toggle()
+        a.note = ""
+        a.sync()
+    } else if code == terminal.KEY_RIGHT {
+        a.player.next()
+        a.note = ""
+        a.sync()
+    } else if code == terminal.KEY_LEFT {
+        a.player.prev()
+        a.note = ""
+        a.sync()
+    } else if code == terminal.KEY_HOME {
+        a.go(0, "")
+    } else if code == terminal.KEY_END {
+        a.go(a.player.len - 1, "")
+    } else if code == '+' || code == '=' {
+        a.player.faster()
+    } else if code == '-' || code == '_' {
+        a.player.slower()
+    } else if code == 'h' {
+        // Without line counts there is no largest file to go back to.
+        a.view = if a.view is .Hotspots && a.timeline.counted { .Largest } else { .Hotspots }
+    } else if code == 'f' {
+        a.view = if !(a.view is .Folders) { .Folders } else if a.timeline.counted { .Largest } else { .Hotspots }
+    } else if code == 's' {
+        a.next_story()
+    } else if code == '/' {
+        a.prompt = .Some("")
+        a.player.playing = false
+    } else if code == terminal.KEY_TAB {
+        a.other_end()
+    } else if code == terminal.KEY_ESCAPE {
+        a.note = ""
+    } else {
+        return .None
+    }
+    .Redraw
+}

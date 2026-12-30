@@ -1,0 +1,104 @@
+/// Command-line parsing. Pure.
+namespace gittime
+
+pub const VERSION: str = "0.1.0"
+
+pub const HELP: str = """
+    gittime: play a Git project's history in the terminal
+
+    Usage:
+      gittime [PATH] [options]           Play the history of the repository at PATH (default: .)
+      gittime export [PATH] [options]    Write the history to a file for the web player
+      gittime log [PATH] [options]       Print the history as text, oldest first
+
+    Options:
+      --fast            Skip line counts. Bars show how often files change instead.
+      --max N           Read only the newest N commits
+      --reader WHICH    auto, blood or git (default: auto)
+      -o FILE           For export: where to write. FILE.gz is compressed, - is stdout.
+                        (default: PROJECT.gittime)
+      --name NAME       For export: the project name to show (default: the folder's name)
+      --stat            For log: also list each commit's changes
+      -h, --help        Show this help
+      -V, --version     Show the version
+
+    Keys:
+      Space        play or pause         h  largest files or hotspots
+      Left Right   step                  f  folders
+      + -          speed                 s  next big moment
+      Home End     first, last commit    /  jump to a date or file
+      q            quit
+    """
+
+@derive(Copy, Eq, Show)
+pub enum Verb {
+    Play
+    Export
+    Log
+    Help
+    Version
+}
+
+@derive(Eq, Show)
+pub struct Args {
+    pub verb: Verb
+    pub path: str
+    pub out: str
+    pub name: str
+    pub stat: bool
+    pub load: LoadOptions
+}
+
+/// A command line that makes no sense, and why.
+@derive(Eq, Show)
+pub struct UsageError { pub message: str }
+
+pub fn parse_args(argv: [str]) -> Args fails { UsageError } {
+    let a = Args { verb: .Play, path: "", out: "", name: "", stat: false, load: LoadOptions {} }
+    let i: u64 = 0
+    let only_paths = false
+    let start: u64 = 0
+    if argv.len() > 0 && argv[0] == "export" { a.verb = .Export; start = 1 }
+    if argv.len() > 0 && argv[0] == "log" { a.verb = .Log; start = 1 }
+    i = start
+    while i < argv.len() {
+        let w = argv[i].clone()
+        i += 1
+        if only_paths || w == "-" || !w.starts_with("-") {
+            if a.path.len() > 0 { fail UsageError { message: "only one PATH is allowed, but got '${a.path}' and '$w'" } }
+            a.path = w
+            continue
+        }
+        if w == "--" { only_paths = true; continue }
+        if w == "-h" || w == "--help" { a.verb = .Help; return a }
+        if w == "-V" || w == "--version" { a.verb = .Version; return a }
+        if w == "--fast" { a.load.fast = true; continue }
+        if w == "--stat" && a.verb is .Log { a.stat = true; continue }
+        if w == "--max" || w == "--reader" || ((w == "-o" || w == "--name") && a.verb is .Export) {
+            if i >= argv.len() { fail UsageError { message: "$w needs a value" } }
+            let value = argv[i].clone()
+            i += 1
+            if w == "--max" {
+                let n = std.num.parse_u64(value) ?? 0
+                if n == 0 { fail UsageError { message: "--max needs a number above 0, not '$value'" } }
+                a.load.max = n
+            } else if w == "-o" {
+                a.out = value
+            } else if w == "--name" {
+                a.name = value
+            } else if value == "auto" {
+                a.load.reader = .Auto
+            } else if value == "blood" {
+                a.load.reader = .Blood
+            } else if value == "git" {
+                a.load.reader = .Git
+            } else {
+                fail UsageError { message: "--reader is auto, blood or git, not '$value'" }
+            }
+            continue
+        }
+        fail UsageError { message: "unknown option '$w'" }
+    }
+    if a.path.len() == 0 { a.path = "." }
+    a
+}

@@ -1,0 +1,73 @@
+/// The `.gittime` file: one JSON value a line, so it can be written and read as a stream.
+///
+/// Line 1 is the header:
+/// `{"gittime":1,"project":"demo","head":"<full id>","counted":true,"partial":false,"commits":4}`
+///
+/// Every other line is a commit, oldest first:
+/// `{"id":"aaaaaaa","by":"Ana","t":1704110400,"z":0,"msg":"...","c":[["README.md","A",10,0]]}`
+///
+/// - `by` is a name the first time a person appears, and from then on their number, counted from 0
+///   in order of appearance.
+/// - The first item of a change is a path the first time, and from then on the file's number.
+/// - The kind is `A`, `M` or `D`. The two line counts are left out when they are unknown.
+/// - `z` is minutes east of UTC.
+///
+/// The file holds no export time and no folder path, so the same commit always gives the same bytes.
+/// Author email addresses are left out, though a commit message can still mention one.
+namespace gittime
+
+pub const FORMAT_VERSION: u64 = 1
+
+priv fn push_header(mut out: std.bytes.Bytes, t: Timeline) {
+    out.push_str("{\"gittime\":$FORMAT_VERSION,\"project\":")
+    std.json.push_str(mut out, t.project)
+    out.push_str(",\"head\":")
+    std.json.push_str(mut out, t.head)
+    out.push_str(",\"counted\":${t.counted},\"partial\":${t.partial},\"commits\":${t.frames.len()}}\n")
+}
+
+/// The whole file.
+pub fn encode(t: Timeline) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    push_header(mut out, t)
+    let people: u32 = 0
+    let files: u32 = 0
+    for f in t.frames {
+        out.push_str("{\"id\":")
+        std.json.push_str(mut out, f.id)
+        out.push_str(",\"by\":")
+        if f.author == people {
+            std.json.push_str(mut out, t.authors[f.author.to_u64()])
+            people += 1
+        } else {
+            out.push_u64(f.author.to_u64())
+        }
+        out.push_str(",\"t\":")
+        out.push_i64(f.time)
+        out.push_str(",\"z\":")
+        out.push_i64(f.zone.to_i64())
+        out.push_str(",\"msg\":")
+        std.json.push_str(mut out, f.summary)
+        out.push_str(",\"c\":[")
+        for i in 0..f.changes.len() {
+            let c = f.changes[i]
+            out.push_str(if i == 0 { "[" } else { ",[" })
+            if c.file == files {
+                std.json.push_str(mut out, t.paths[c.file.to_u64()])
+                files += 1
+            } else {
+                out.push_u64(c.file.to_u64())
+            }
+            out.push_str(match c.kind { .Added => ",\"A\"", .Modified => ",\"M\"", .Deleted => ",\"D\"" })
+            if c.lines is .Some(d) {
+                out.push_byte(',')
+                out.push_u64(d.added)
+                out.push_byte(',')
+                out.push_u64(d.removed)
+            }
+            out.push_byte(']')
+        }
+        out.push_str("]}\n")
+    }
+    out
+}

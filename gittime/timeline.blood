@@ -1,0 +1,464 @@
+/// Frames, and the size of every file over time. Pure: no file, process or terminal access.
+///
+/// Paths are interned: a `Change` names its file by index into `Timeline.paths`, so a path that
+/// changes 5,000 times is stored once. Every change can be undone exactly, so stepping back costs
+/// no more than stepping forward, and saved copies keep long jumps short.
+namespace gittime
+
+/// What happened to a file in one commit. A rename is a delete and an add.
+@derive(Copy, Eq, Show)
+pub enum ChangeKind {
+    Added
+    Modified
+    Deleted
+}
+
+/// Lines a commit added to and removed from one file.
+@derive(Copy, Eq, Show)
+pub struct LineDelta {
+    pub added: u64
+    pub removed: u64
+}
+
+/// One changed file. `lines` is `.None` when nobody counted: fast mode, or a binary file.
+@derive(Copy, Eq, Show)
+pub struct Change {
+    pub file: u32
+    pub kind: ChangeKind
+    pub lines: Option<LineDelta>
+}
+
+/// A change as a loader reports it, before its path is interned.
+@derive(Eq, Show)
+pub struct RawChange {
+    pub path: str
+    pub kind: ChangeKind
+    pub lines: Option<LineDelta>
+}
+
+/// Who made a commit and when, before its author is interned. There is no email field, so an
+/// email address can't reach the screen or an exported file.
+@derive(Eq, Show)
+pub struct CommitInfo {
+    /// The full ID.
+    pub id: str
+    pub author: str
+    /// Seconds since 1970, when the commit was made.
+    pub time: i64
+    /// Minutes east of UTC on the committer's clock.
+    pub zone: i32
+    pub summary: str
+}
+
+/// One commit and the files it changed.
+pub struct Frame {
+    pub id: str
+    pub author: u32
+    pub time: i64
+    pub zone: i32
+    pub summary: str
+    pub changes: Vec<Change>
+}
+
+/// Everything known about one file at one moment.
+@derive(Copy, Eq, Show)
+pub struct FileState {
+    /// Line count, `0` when unknown or binary.
+    pub lines: u64
+    /// Commits so far that touched the file. It survives a delete.
+    pub touches: u32
+    pub alive: bool
+}
+
+/// All file states at the end of frame `at`.
+priv struct Snapshot {
+    priv at: u64
+    priv files: Vec<FileState>
+}
+
+/// Frames between saved copies, until the copies grow too large.
+pub const SNAPSHOT_EVERY: u64 = 100
+
+/// Total `FileState`s all saved copies may hold (16 bytes each, so about 128 MB). Past it, every
+/// second copy is dropped and the spacing doubles.
+pub const SNAPSHOT_BUDGET: u64 = 8_000_000
+
+/// Letters of a commit ID that are shown.
+pub const SHORT_ID: u64 = 7
+
+/// The whole history, oldest commit first.
+pub struct Timeline {
+    pub project: str
+    /// Full ID of the newest commit.
+    pub head: str
+    /// Whether line counts were read.
+    pub counted: bool
+    /// Whether older commits were left out, which makes the first frame a starting point holding
+    /// every file that already existed.
+    pub partial: bool
+    pub paths: Vec<str>
+    pub authors: Vec<str>
+    pub frames: Vec<Frame>
+    priv path_ids: Map<str, u32>
+    priv author_ids: Map<str, u32>
+    /// Folder names, and the folder each file sits in.
+    pub folders: Vec<str>
+    pub folder_of: Vec<u32>
+    priv folder_ids: Map<str, u32>
+    priv snapshots: Vec<Snapshot>
+    priv spacing: u64
+    priv held: u64
+    /// `SNAPSHOT_BUDGET`, unless a test makes it small.
+    pub budget: u64 = SNAPSHOT_BUDGET
+    priv tip: Vec<FileState>
+}
+
+pub fn Timeline.new(project: str, counted: bool, partial: bool) -> Timeline {
+    Timeline {
+        project: project.clone(),
+        head: "",
+        counted,
+        partial,
+        paths: [],
+        authors: [],
+        frames: [],
+        path_ids: Map.new(),
+        author_ids: Map.new(),
+        folders: [],
+        folder_of: [],
+        folder_ids: Map.new(),
+        snapshots: [],
+        spacing: SNAPSHOT_EVERY,
+        held: 0,
+        tip: [],
+    }
+}
+
+/// First and last seconds of years 1 and 9999. A commit can claim any time at all, so times are
+/// held inside the range a date can show.
+priv const TIME_MIN: i64 = -62_135_596_800
+priv const TIME_MAX: i64 = 253_402_214_400
+
+priv fn intern(mut ids: Map<str, u32>, mut names: Vec<str>, name: str) -> u32 {
+    if ids.lookup(name) is .Some(id) { return id }
+    let id = names.len().to_u32()
+    names.push(name.clone())
+    ids.insert(name.clone(), id)
+    id
+}
+
+/// The folder part of `path`, or `./` for a file at the top.
+pub fn folder_name(path: str) -> str {
+    let end = path.len()
+    while end > 0 {
+        if path.byte(end - 1) == '/' { return path[0..end].clone() }
+        end -= 1
+    }
+    "./"
+}
+
+priv fn Timeline.file_id(mut t: Timeline, path: str) -> u32 {
+    let before = t.paths.len()
+    let id = intern(mut t.path_ids, mut t.paths, path)
+    if t.paths.len() > before {
+        let folder = intern(mut t.folder_ids, mut t.folders, folder_name(path))
+        t.folder_of.push(folder)
+        t.tip.push(FileState { lines: 0, touches: 0, alive: false })
+    }
+    id
+}
+
+/// Makes a reported change agree with what is known about the file, so that it can be undone and
+/// no size can fall below zero. `.None` means the change says nothing (deleting a missing file).
+priv fn settle(old: FileState, kind: ChangeKind, lines: Option<LineDelta>) -> Option<(ChangeKind, Option<LineDelta>)> {
+    if !old.alive {
+        if kind is .Deleted { return .None }
+        let fresh: Option<LineDelta> = if lines is .Some(d) { .Some(LineDelta { added: d.added, removed: 0 }) } else { .None }
+        return .Some((.Added, fresh))
+    }
+    if kind is .Deleted {
+        let gone: Option<LineDelta> = if old.lines > 0 || lines is .Some(_) {
+            .Some(LineDelta { added: 0, removed: old.lines })
+        } else {
+            .None
+        }
+        return .Some((.Deleted, gone))
+    }
+    if lines is .Some(d) {
+        let removed = std.num.min(d.removed, old.lines)
+        return .Some((.Modified, .Some(LineDelta { added: d.added, removed })))
+    }
+    .Some((.Modified, .None))
+}
+
+/// The state after `c`.
+pub fn apply(old: FileState, c: Change) -> FileState {
+    let (added, removed): (u64, u64) = if c.lines is .Some(d) { (d.added, d.removed) } else { (0, 0) }
+    match c.kind {
+        .Added => FileState { lines: added, touches: old.touches + 1, alive: true },
+        .Modified => FileState { lines: old.lines + added - removed, touches: old.touches + 1, alive: true },
+        .Deleted => FileState { lines: 0, touches: old.touches + 1, alive: false },
+    }
+}
+
+/// The state before `c`, given the state after it.
+pub fn undo(new: FileState, c: Change) -> FileState {
+    let (added, removed): (u64, u64) = if c.lines is .Some(d) { (d.added, d.removed) } else { (0, 0) }
+    match c.kind {
+        .Added => FileState { lines: 0, touches: new.touches - 1, alive: false },
+        .Modified => FileState { lines: new.lines + removed - added, touches: new.touches - 1, alive: true },
+        .Deleted => FileState { lines: removed, touches: new.touches - 1, alive: true },
+    }
+}
+
+/// Appends the next commit. Call in order, oldest first.
+pub fn Timeline.push(mut t: Timeline, info: CommitInfo, raw: Vec<RawChange>) {
+    let changes: Vec<Change> = Vec.with_capacity(raw.len())
+    for r in raw {
+        let file = t.file_id(r.path)
+        let old = t.tip[file.to_u64()]
+        if settle(old, r.kind, r.lines) is .Some(fixed) {
+            let c = Change { file, kind: fixed.0, lines: fixed.1 }
+            t.tip[file.to_u64()] = apply(old, c)
+            changes.push(c)
+        }
+    }
+    let author = intern(mut t.author_ids, mut t.authors, info.author)
+    let at = t.frames.len()
+    t.head = info.id.clone()
+    t.frames.push(Frame {
+        id: info.id[0..std.num.min(info.id.len(), SHORT_ID)].clone(),
+        author,
+        time: std.num.clamp(info.time, TIME_MIN, TIME_MAX),
+        zone: std.num.clamp(info.zone, -1440, 1440),
+        summary: info.summary.clone(),
+        changes,
+    })
+    if at % t.spacing == 0 {
+        t.held += t.tip.len()
+        t.snapshots.push(Snapshot { at, files: t.tip.clone() })
+        if t.held > t.budget && t.snapshots.len() > 2 { t.thin_snapshots() }
+    }
+}
+
+/// Drops every second saved copy.
+priv fn Timeline.thin_snapshots(mut t: Timeline) {
+    t.spacing *= 2
+    t.held = 0
+    let all = std.mem.take(mut t.snapshots)
+    for s in move all {
+        if s.at % t.spacing == 0 {
+            t.held += s.files.len()
+            t.snapshots.push(move s)
+        }
+    }
+}
+
+/// A place in the history, with the state of every file there.
+pub struct Cursor {
+    pub at: u64
+    pub files: Vec<FileState>
+    /// For each file, its position in the current frame's changes plus one, or `0`.
+    pub marks: Vec<u32>
+}
+
+/// A cursor on the first frame. The timeline must not be empty.
+pub fn Cursor.new(t: Timeline) -> Cursor requires t.frames.len() > 0 {
+    let n = t.paths.len()
+    let c = Cursor {
+        at: 0,
+        files: Vec.filled(n, FileState { lines: 0, touches: 0, alive: false }),
+        marks: Vec.filled(n, 0),
+    }
+    c.restore(t, 0)
+    c.mark(t, true)
+    c
+}
+
+/// Loads the last saved copy at or before `to`.
+priv fn Cursor.restore(mut c: Cursor, t: Timeline, to: u64) {
+    let s = to / t.spacing
+    let held = t.snapshots[s].files.len()
+    for i in 0..c.files.len() {
+        c.files[i] = if i < held { t.snapshots[s].files[i] } else { FileState { lines: 0, touches: 0, alive: false } }
+    }
+    c.at = t.snapshots[s].at
+}
+
+priv fn Cursor.mark(mut c: Cursor, t: Timeline, on: bool) {
+    let n: u32 = 0
+    for ch in t.frames[c.at].changes {
+        n += 1
+        c.marks[ch.file.to_u64()] = if on { n } else { 0 }
+    }
+}
+
+/// Moves to frame `to`, held inside the history. Steps when the target is near, and starts from
+/// a saved copy when that is less work.
+pub fn Cursor.seek(mut c: Cursor, t: Timeline, to: u64) {
+    let goal = std.num.min(to, t.frames.len() - 1)
+    if goal == c.at { return }
+    c.mark(t, false)
+    let saved = goal / t.spacing * t.spacing
+    if goal < c.at {
+        if c.at - goal > goal - saved + 1 { c.restore(t, goal) }
+    } else if saved > c.at {
+        c.restore(t, goal)
+    }
+    while c.at < goal {
+        c.at += 1
+        for ch in t.frames[c.at].changes {
+            let i = ch.file.to_u64()
+            c.files[i] = apply(c.files[i], ch)
+        }
+    }
+    while c.at > goal {
+        let n = t.frames[c.at].changes.len()
+        for k in 0..n {
+            let ch = t.frames[c.at].changes[n - 1 - k]
+            let i = ch.file.to_u64()
+            c.files[i] = undo(c.files[i], ch)
+        }
+        c.at -= 1
+    }
+    c.mark(t, true)
+}
+
+/// What the bars measure.
+@derive(Copy, Eq, Show)
+pub enum View {
+    /// Files by line count.
+    Largest
+    /// Files by how many commits touched them.
+    Hotspots
+    /// Folders by how many files they hold.
+    Folders
+}
+
+/// One bar.
+@derive(Copy, Eq, Show)
+pub struct Row {
+    /// Index into `paths`, or into `folders` for `View.Folders`.
+    pub item: u32
+    pub value: u64
+    /// What the current commit did to it.
+    pub kind: Option<ChangeKind>
+}
+
+priv fn row_before(a: Row, b: Row) -> bool {
+    a.value > b.value || (a.value == b.value && a.item < b.item)
+}
+
+/// Keeps `rows` as the best `limit` rows, best first.
+priv fn offer(mut rows: Vec<Row>, limit: u64, r: Row) {
+    if rows.len() >= limit {
+        if limit == 0 || !row_before(r, rows[limit - 1]) { return }
+        rows[limit - 1] = r
+    } else {
+        rows.push(r)
+    }
+    let i = rows.len() - 1
+    while i > 0 && row_before(rows[i], rows[i - 1]) {
+        let above = rows[i - 1]
+        rows[i - 1] = rows[i]
+        rows[i] = above
+        i -= 1
+    }
+}
+
+/// The `limit` biggest rows. A file the current commit deleted is still listed, at the size it
+/// had, so that it can be seen leaving.
+pub fn Cursor.top(c: Cursor, t: Timeline, view: View, limit: u64) -> Vec<Row> {
+    let rows: Vec<Row> = Vec.with_capacity(limit)
+    if view is .Folders {
+        let counts: Vec<u64> = Vec.filled(t.folders.len(), 0)
+        for i in 0..c.files.len() {
+            if c.files[i].alive { counts[t.folder_of[i].to_u64()] += 1 }
+        }
+        let kinds: Vec<Option<ChangeKind>> = Vec.filled(t.folders.len(), .None)
+        for ch in t.frames[c.at].changes {
+            let f = t.folder_of[ch.file.to_u64()].to_u64()
+            kinds[f] = match kinds[f] {
+                .None => .Some(ch.kind),
+                .Some(k) => if k == ch.kind { .Some(k) } else { .Some(.Modified) },
+            }
+        }
+        for f in 0..counts.len() {
+            if counts[f] > 0 { offer(mut rows, limit, Row { item: f.to_u32(), value: counts[f], kind: kinds[f] }) }
+        }
+        return rows
+    }
+    for i in 0..c.files.len() {
+        let s = c.files[i]
+        let m = c.marks[i]
+        if !s.alive && m == 0 { continue }
+        let kind: Option<ChangeKind> = .None
+        let lines = s.lines
+        if m > 0 {
+            let ch = t.frames[c.at].changes[m.to_u64() - 1]
+            kind = .Some(ch.kind)
+            if ch.kind is .Deleted && ch.lines is .Some(d) { lines = d.removed }
+        }
+        let value = if view is .Largest { lines } else { s.touches.to_u64() }
+        if value > 0 { offer(mut rows, limit, Row { item: i.to_u32(), value, kind }) }
+    }
+    rows
+}
+
+/// Totals for one frame.
+@derive(Copy, Eq, Show)
+pub struct Totals {
+    pub added: u64
+    pub modified: u64
+    pub deleted: u64
+    pub lines_added: u64
+    pub lines_removed: u64
+}
+
+pub fn Frame.totals(f: Frame) -> Totals {
+    let r = Totals { added: 0, modified: 0, deleted: 0, lines_added: 0, lines_removed: 0 }
+    for c in f.changes {
+        match c.kind {
+            .Added => { r.added += 1 },
+            .Modified => { r.modified += 1 },
+            .Deleted => { r.deleted += 1 },
+        }
+        if c.lines is .Some(d) {
+            r.lines_added += d.added
+            r.lines_removed += d.removed
+        }
+    }
+    r
+}
+
+/// Files that exist at the cursor, and their lines.
+pub fn Cursor.size(c: Cursor) -> (u64, u64) {
+    let files: u64 = 0
+    let lines: u64 = 0
+    for s in c.files {
+        if s.alive {
+            files += 1
+            lines += s.lines
+        }
+    }
+    (files, lines)
+}
+
+/// Days since 1970-01-01 on the committer's calendar.
+pub fn Frame.day(f: Frame) -> i64 {
+    std.i64.div_floor(f.time + f.zone.to_i64() * 60, 86_400)
+}
+
+/// `YYYY-MM-DD` on the committer's calendar.
+pub fn Frame.date(f: Frame) -> str { std.time.format_date(std.time.civil_from_days(f.day())) }
+
+/// `n` with commas: `12,345`.
+pub fn grouped(n: u64) -> str {
+    let digits = "$n"
+    let out = ""
+    for i in 0..digits.len() {
+        if i > 0 && (digits.len() - i) % 3 == 0 { out.push(",") }
+        out.push(digits[i..i + 1])
+    }
+    out
+}
