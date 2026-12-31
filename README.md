@@ -96,7 +96,15 @@ Before opening it to the internet:
 - Run one dispatcher only.
 - A saved replay stays open to anyone with its link until nobody has opened it for 30 days, even if the repository becomes private meanwhile.
 
-The website works without the server too. The box for links then hides itself, and exported files still open. To host only the website, for example on Vercel, use `web` as the root directory.
+## On Vercel
+
+The live site needs no server of its own. Two functions in `web/vercel` do the same job in one step: one finds a project's latest commit, the other downloads the history, reads it and answers with the replay. Vercel keeps each version, so it is read only once.
+
+```sh
+cd web && npm ci && npx astro build && node vercel/build.mjs   # packs everything into .vercel/output
+```
+
+A function has a small disk, so projects over 440 MB (200 MB with line counts) are refused there. On a host with neither the functions nor the server, the box for links hides itself and exported files still open.
 
 ## Two readers
 
@@ -121,6 +129,7 @@ cd web && npm test                        # 17 tests
 tests/edge_cases.sh                       # builds awkward repositories and compares with git
 tests/check_repo.py commitlapse/commitlapse REPO  # compares any repository with git
 cd server && npm install && npm test      # 7 tests
+node tests/check_function.mjs commitlapse/commitlapse OWNER/NAME  # the website's function against the program
 server/test/limits.sh                     # makes the running server hit every limit
 ```
 

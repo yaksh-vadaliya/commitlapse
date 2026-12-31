@@ -31,8 +31,15 @@ const github = 'https://github.com/yaksh-vadaliya/commitlapse';
       <div class="pitch">
         <h1>Watch a project get built</h1>
         <p>Commitlapse plays a repository's history like a video. Here, every tower is a file in Express, growing commit by commit.</p>
+        <form action="/play/">
+          <div class="prompt">
+            <span aria-hidden="true">$ play</span>
+            <input type="text" name="repo" inputmode="url" autocomplete="off" spellcheck="false" required maxlength="500" aria-label="GitHub link" placeholder="https://github.com/owner/name" />
+            <button type="submit">Run</button>
+          </div>
+        </form>
         <div class="actions">
-          <a class="button main" href="/play/">Open the player</a>
+          <a class="button" href="/play/">Open the player</a>
           <a class="button" href="#install">Get it for your terminal</a>
         </div>
       </div>
@@ -80,7 +87,7 @@ const github = 'https://github.com/yaksh-vadaliya/commitlapse';
       import { startSparks } from '../lib/sparks';
       startSparks();
       // Links to a replay used to point here.
-      if (new URLSearchParams(location.search).has('replay')) location.replace(`/play/${location.search}`);
+      if (/[?&](replay|repo)=/.test(location.search)) location.replace(`/play/${location.search}`);
     </script>
   </body>
 </html>

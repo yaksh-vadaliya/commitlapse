@@ -1,3 +1,4 @@
+import { download, watch } from '../lib/download';
 import Meter from './Meter';
 import { useCallback, useEffect, useRef, useState, type SubmitEvent } from 'react';
 
@@ -29,9 +30,14 @@ async function call(path: string, body?: object): Promise<Replay> {
 
 const said = (error: unknown) => (error instanceof Error && !(error instanceof TypeError) && !(error instanceof SyntaxError) ? error.message : LOST);
 
-/** Plays a public repository from its link. Hidden when the site runs without the server. */
-export default function LinkForm({ onReady }: { onReady: (name: string, address: string) => void }) {
-  const [available, setAvailable] = useState(false);
+type Open = () => Promise<ReadableStream<Uint8Array>>;
+
+/**
+ * Plays a public repository from its link. Two kinds of site can do that: the Docker server, which
+ * keeps a queue, and Vercel, whose functions answer directly. Elsewhere the form stays hidden.
+ */
+export default function LinkForm({ onReady }: { onReady: (name: string, open: Open) => void }) {
+  const [available, setAvailable] = useState<'queue' | 'direct'>();
   const [url, setUrl] = useState('');
   const [lines, setLines] = useState(false);
   const [waiting, setWaiting] = useState(false);
@@ -59,7 +65,7 @@ export default function LinkForm({ onReady }: { onReady: (name: string, address:
       if (replay.status === 'failed') throw new Error(replay.error ?? LOST);
       setNote({ text: '', bad: false });
       window.history.replaceState(null, '', `?replay=${replay.id}`);
-      onReady(replay.name, `/api/replays/${replay.id}/file`);
+      onReady(replay.name, () => download(`/api/replays/${replay.id}/file`));
     } catch (error) {
       if (mine === ticket.current) setNote({ text: said(error), bad: true });
     } finally {
@@ -67,23 +73,75 @@ export default function LinkForm({ onReady }: { onReady: (name: string, address:
     }
   }, [onReady]);
 
+  /** Asks the functions. The answer arrives whole, so there is no percentage to show. */
+  const ask = useCallback(async (link: string, counts: boolean) => {
+    const mine = ++ticket.current;
+    const started = Date.now();
+    let name = '';
+    const show = () => {
+      const long = Date.now() - started > 15_000;
+      setNote({ text: `${name ? `${name}: ` : ''}${long ? 'Still reading, this is a large project' : 'Reading the history from GitHub'}`, bad: false, part: null });
+    };
+    setWaiting(true);
+    show();
+    const timer = setInterval(() => mine === ticket.current && show(), 1000);
+    try {
+      const repo = (await call(`/api/latest?repo=${encodeURIComponent(link)}`)) as unknown as { owner: string; name: string; head: string };
+      name = `${repo.owner}/${repo.name}`;
+      const address = `/api/replay?repo=${name}&head=${repo.head}${counts ? '&lines=1' : ''}`;
+      const get = async () => {
+        const answer = await fetch(address);
+        if (!answer.ok || !answer.body) throw new Error(((await answer.json().catch(() => ({}))) as { error?: string }).error ?? LOST);
+        return answer;
+      };
+      let first: Response | undefined = await get();
+      if (mine !== ticket.current) return;
+      setNote({ text: '', bad: false });
+      window.history.replaceState(null, '', `?repo=${name}${counts ? '&lines=1' : ''}`);
+      onReady(name, async () => {
+        const answer = first ?? (await get());
+        first = undefined;
+        return watch(answer.body!, 8000);
+      });
+    } catch (error) {
+      if (mine === ticket.current) setNote({ text: said(error), bad: true });
+    } finally {
+      clearInterval(timer);
+      if (mine === ticket.current) setWaiting(false);
+    }
+  }, [onReady]);
+
   useEffect(() => {
     let stale = false;
     fetch('/api/health').then(async (answer) => {
-      if (stale || !answer.ok || !((await answer.json()) as { ok?: boolean }).ok) return;
-      setAvailable(true);
-      const id = new URLSearchParams(location.search).get('replay');
+      const health = answer.ok ? ((await answer.json()) as { ok?: boolean; direct?: boolean }) : {};
+      if (stale || !health.ok) return;
+      setAvailable(health.direct ? 'direct' : 'queue');
+      const query = new URLSearchParams(location.search);
+      const repo = query.get('repo');
+      if (repo) {
+        const link = repo.includes('github.com') ? repo : `https://github.com/${repo}`;
+        const counts = query.get('lines') === '1';
+        setUrl(link);
+        setLines(counts);
+        if (health.direct) void ask(link, counts);
+        else void follow(() => call('/api/replays', { url: link, lines: counts }));
+        return;
+      }
+      const id = query.get('replay');
       if (id && /^[0-9a-f-]{36}$/.test(id)) void follow(() => call(`/api/replays/${id}`));
     }).catch(() => {});
     return () => {
       stale = true;
     };
-  }, [follow]);
+  }, [follow, ask]);
 
   if (!available) return null;
   const submit = (e: SubmitEvent) => {
     e.preventDefault();
-    if (!waiting) void follow(() => call('/api/replays', { url, lines }));
+    if (waiting) return;
+    if (available === 'direct') void ask(url, lines);
+    else void follow(() => call('/api/replays', { url, lines }));
   };
   return (
     <form onSubmit={submit}>

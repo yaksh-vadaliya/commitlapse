@@ -312,7 +312,7 @@ export class Skyline {
       c.fillRect(sx, sy, 1, 1);
     }
     const x = Math.round(width * (0.66 + 0.27 * this.part));
-    const y = Math.round(height * ((phone ? 0.6 : 0.25) - (phone ? 0.05 : 0.1) * Math.sin(this.part * Math.PI)));
+    const y = Math.round(height * ((phone ? 0.66 : 0.25) - (phone ? 0.05 : 0.1) * Math.sin(this.part * Math.PI)));
     const r = phone ? 7 : 12;
     c.fillStyle = MOON;
     for (let dy = -r; dy <= r; dy++) {

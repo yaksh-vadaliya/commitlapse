@@ -116,8 +116,7 @@ export default function Player({ demos }: { demos: Demo[] }) {
   );
 
   const openReplay = useCallback(
-    (name: string, address: string) =>
-      load(name, false, () => download(address), true),
+    (name: string, open: () => Promise<ReadableStream<Uint8Array>>) => load(name, false, open, true),
     [load],
   );
 

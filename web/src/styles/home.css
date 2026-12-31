@@ -14,7 +14,8 @@ nav .brand { gap: 12px; margin-right: auto; }
 nav .hourglass { width: 26px; height: 34px; }
 
 .pitch { position: relative; max-width: 760px; padding: clamp(18px, 5vh, 60px) max(20px, 5vw) 0; pointer-events: none; }
-.pitch a { pointer-events: auto; }
+.pitch a, .pitch form { pointer-events: auto; }
+.pitch form { display: block; max-width: 570px; margin: 27px 3px 0; }
 .pitch h1 { font-size: clamp(33px, 6vw, 66px); line-height: 1.05; text-wrap: balance; }
 .pitch p { max-width: 46ch; margin-top: 18px; color: var(--ink); }
 .actions { display: flex; flex-wrap: wrap; gap: 21px 24px; margin: 30px 3px 0; }
@@ -58,6 +59,7 @@ footer a { display: inline-flex; align-items: center; min-height: 44px; }
   .band, .install { grid-template-columns: minmax(0, 1fr); }
   nav { gap: 18px; padding-block: 9px; }
   .pitch { padding-top: 12px; }
+  .hero { min-height: 760px; }
   nav, .plaque { font-size: 14px; }
   nav .brand { gap: 9px; white-space: nowrap; }
 }
@@ -67,5 +69,5 @@ footer a { display: inline-flex; align-items: center; min-height: 44px; }
   .pitch h1 { font-size: 27px; }
   .pitch p { margin-top: 12px; font-size: 14px; }
   .actions { margin-top: 21px; }
-  .hero { min-height: 720px; }
+  .hero { min-height: 790px; }
 }
